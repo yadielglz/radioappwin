@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef CabinetCompression ?>
+  <?define CabinetCompression=medium ?>
+  <?endif ?>
+  <Package
+    Name="RadioApp Studio (Rust)"
+    Manufacturer="Glz Technical Services | Glz Tech"
+    Version="1.51.2"
+    UpgradeCode="{F4B9E21C-8D3A-4C71-9E2B-7A6D4183C502}"
+    Scope="perMachine"
+    InstallerVersion="500">
+
+    <SummaryInformation Description="RadioApp Studio 1.51.2 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RadioApp Studio is already installed." AllowSameVersionUpgrades="yes" Schedule="afterInstallValidate" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="$(var.CabinetCompression)" />
+
+    <Icon Id="RadioAppIcon" SourceFile="RadioAppIcon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="RadioAppIcon" />
+
+    <Feature Id="MainFeature" Title="RadioApp Studio" Level="1">
+      <ComponentGroupRef Id="PublishedFiles" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+      <ComponentRef Id="DesktopShortcutComponent" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RadioAppStudio" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="RadioApp Studio" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="PublishedFiles" Directory="INSTALLFOLDER">
+      <File Id="RadioAppStudioExe" Source="../../target/release/radioapp-studio.exe" KeyPath="yes" />
+    </ComponentGroup>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="{8C21A910-6F44-4B18-A23D-514F8E22B710}">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="RadioApp Studio"
+                  Description="RadioApp Studio Native Rust Broadcast Console"
+                  Target="[INSTALLFOLDER]radioapp-studio.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="RadioAppIcon" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioAppStudioRust" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcutComponent" Guid="{2E5D091F-3B22-4E6D-9F02-887C1A6D4311}">
+        <Shortcut Id="DesktopShortcut"
+                  Name="RadioApp Studio"
+                  Description="RadioApp Studio Native Rust Broadcast Console"
+                  Target="[INSTALLFOLDER]radioapp-studio.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="RadioAppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioAppStudioRust" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+  </Package>
+</Wix>

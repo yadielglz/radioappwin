@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RadioApp Studio
+GenericName=Broadcast Radio Automation
+Comment=Native Rust broadcast playout, FM RadioGapless transitions, 24h Rotation Manager, and Icecast/SHOUTcast streaming
+Exec=/usr/bin/radioapp-studio
+Icon=radioapp-studio
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+Keywords=radio;broadcast;icecast;shoutcast;automation;dj;
+StartupWMClass=RadioApp Studio

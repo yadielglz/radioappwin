@@ -1,0 +1,145 @@
+name: Build RadioApp Studio 1.51.2 (Rust — Win11 x64 + Linux Debian)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v1.*'
+    paths:
+      - 'rust/**'
+      - '.github/workflows/build-rust.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows 11 x64 (Rust MSVC) Build, Test & MSI
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup .NET 8 SDK (for WiX v4 MSI)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore WiX tool
+        run: dotnet tool restore
+
+      - name: Run Unit & DSP Tests
+        working-directory: rust
+        run: cargo test --workspace --release
+
+      - name: Build Windows 11 x64 Release Binary
+        working-directory: rust
+        run: cargo build --release --workspace
+
+      - name: Verify Executable
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'rust/target/release/radioapp-studio.exe')) {
+            throw 'radioapp-studio.exe was not produced.'
+          }
+
+      - name: Build Windows 11 MSI
+        shell: pwsh
+        working-directory: rust/packaging/windows
+        run: |
+          dotnet wix build Product.wxs `
+            -arch x64 `
+            -bindpath . `
+            -o ../../../RadioApp-1.51.2-Win64-Setup.msi
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive `
+            -Path 'rust/target/release/radioapp-studio.exe' `
+            -DestinationPath 'RadioApp-1.51.2-Win64-Portable.zip' `
+            -Force
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RadioApp-1.51.2-Win64
+          path: |
+            RadioApp-1.51.2-Win64-Setup.msi
+            RadioApp-1.51.2-Win64-Portable.zip
+          if-no-files-found: error
+
+  build-debian:
+    name: Linux Debian amd64 (Rust) Build, Test & .deb
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux Audio & GUI Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libasound2-dev libgtk-3-dev libgl1-mesa-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxi-dev libxrandr-dev
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Unit & DSP Tests
+        working-directory: rust
+        run: cargo test --workspace --release
+
+      - name: Build Linux amd64 Release Binary
+        working-directory: rust
+        run: cargo build --release --workspace
+
+      - name: Build Debian .deb Package
+        run: |
+          chmod +x rust/packaging/debian/build-deb.sh
+          ./rust/packaging/debian/build-deb.sh radioapp-studio_1.51.2_amd64.deb
+
+      - name: Package Portable Linux .tar.gz
+        run: |
+          tar -czf radioapp-studio-1.51.2-linux-amd64.tar.gz \
+            -C rust/target/release radioapp-studio
+
+      - name: Upload Debian Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RadioApp-1.51.2-Linux-Debian
+          path: |
+            radioapp-studio_1.51.2_amd64.deb
+            radioapp-studio-1.51.2-linux-amd64.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release (Win11 + Debian)
+    needs: [build-windows, build-debian]
+    if: startsWith(github.ref, 'refs/tags/v1.')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RadioApp Studio 1.51.2 (Rust — Windows 11 x64 + Linux Debian)
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-artifacts/*

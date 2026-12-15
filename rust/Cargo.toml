@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/radioapp-core",
+    "crates/radioapp-studio",
+]
+
+[workspace.package]
+version = "1.51.2"
+edition = "2021"
+authors = ["Glz Technical Services | Glz Tech"]
+license = "Proprietary"
+repository = "https://github.com/yadielglz/radioappwin"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
