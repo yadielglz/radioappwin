@@ -1,4 +1,4 @@
-# RadioApp Studio — v1.51.2 (Native Rust Edition)
+# RadioApp Studio — v26.1214.2100 (Native Rust Edition)
 
 Pure Rust broadcast radio automation workstation for **Windows 11 x64** and **Linux Debian (amd64)**.
 

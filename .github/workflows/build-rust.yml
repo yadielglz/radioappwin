@@ -1,4 +1,4 @@
-name: Build RadioApp Studio 1.51.2 (Rust — Win11 x64 + Linux Debian)
+name: Build RadioApp Studio 26.1214.2100 (Rust — Win11 x64 + Linux Debian)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches:
       - main
     tags:
-      - 'v1.*'
+      - 'v26.1214.2100*'
     paths:
       - 'rust/**'
       - '.github/workflows/build-rust.yml'
@@ -56,23 +56,25 @@ jobs:
           dotnet wix build Product.wxs `
             -arch x64 `
             -bindpath . `
-            -o ../../../RadioApp-1.51.2-Win64-Setup.msi
+            -o ../../../RadioApp-26.1214.2100-Win64-Setup.msi
 
       - name: Package Portable ZIP
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Path 'rust/portable-win64' -Force | Out-Null
+          Copy-Item 'rust/target/release/radioapp-studio.exe' 'rust/portable-win64/RadioApp.exe' -Force
           Compress-Archive `
-            -Path 'rust/target/release/radioapp-studio.exe' `
-            -DestinationPath 'RadioApp-1.51.2-Win64-Portable.zip' `
+            -Path 'rust/portable-win64/*' `
+            -DestinationPath 'RadioApp-26.1214.2100-Win64-Portable.zip' `
             -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RadioApp-1.51.2-Win64
+          name: RadioApp-26.1214.2100-Win64
           path: |
-            RadioApp-1.51.2-Win64-Setup.msi
-            RadioApp-1.51.2-Win64-Portable.zip
+            RadioApp-26.1214.2100-Win64-Setup.msi
+            RadioApp-26.1214.2100-Win64-Portable.zip
           if-no-files-found: error
 
   build-debian:
@@ -106,26 +108,26 @@ jobs:
       - name: Build Debian .deb Package
         run: |
           chmod +x rust/packaging/debian/build-deb.sh
-          ./rust/packaging/debian/build-deb.sh radioapp-studio_1.51.2_amd64.deb
+          ./rust/packaging/debian/build-deb.sh radioapp-studio_26.1214.2100_amd64.deb
 
       - name: Package Portable Linux .tar.gz
         run: |
-          tar -czf radioapp-studio-1.51.2-linux-amd64.tar.gz \
+          tar -czf radioapp-studio-26.1214.2100-linux-amd64.tar.gz \
             -C rust/target/release radioapp-studio
 
       - name: Upload Debian Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RadioApp-1.51.2-Linux-Debian
+          name: RadioApp-26.1214.2100-Linux-Debian
           path: |
-            radioapp-studio_1.51.2_amd64.deb
-            radioapp-studio-1.51.2-linux-amd64.tar.gz
+            radioapp-studio_26.1214.2100_amd64.deb
+            radioapp-studio-26.1214.2100-linux-amd64.tar.gz
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release (Win11 + Debian)
     needs: [build-windows, build-debian]
-    if: startsWith(github.ref, 'refs/tags/v1.')
+    if: startsWith(github.ref, 'refs/tags/v26.1214.2100')
     runs-on: ubuntu-latest
 
     steps:
@@ -138,7 +140,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: RadioApp Studio 1.51.2 (Rust — Windows 11 x64 + Linux Debian)
+          name: RadioApp Studio 26.1214.2100 (Rust — Windows 11 x64 + Linux Debian)
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           files: |

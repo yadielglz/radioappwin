@@ -430,7 +430,7 @@ impl GitUpdateService {
         let esc = |s: &str| s.replace('\'', "''");
         let safe_msi = esc(downloaded_msi_path);
         let safe_exe = esc(&format!(
-            "{}\\radioapp-studio.exe",
+            "{}\\RadioApp.exe",
             app_install_dir.trim_end_matches(['\\', '/'])
         ));
         let safe_log_dir = esc(log_dir);
@@ -471,7 +471,7 @@ try {{
     $exitCode = 1223
 }}
 
-$programFilesExe = Join-Path $env:ProgramFiles 'RadioAppStudio\radioapp-studio.exe'
+$programFilesExe = Join-Path $env:ProgramFiles 'RadioApp\RadioApp.exe'
 $relaunchExe = if (Test-Path $programFilesExe) {{ $programFilesExe }} elseif (Test-Path '{safe_exe}') {{ '{safe_exe}' }} else {{ '' }}
 
 if ($exitCode -eq 0 -or $exitCode -eq 3010) {{
@@ -501,7 +501,7 @@ try {{ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction
         let safe_zip = esc(downloaded_zip_path);
         let safe_dir = esc(app_install_dir.trim_end_matches(['\\', '/']));
         let safe_exe = esc(&format!(
-            "{}\\radioapp-studio.exe",
+            "{}\\RadioApp.exe",
             app_install_dir.trim_end_matches(['\\', '/'])
         ));
         let safe_log_dir = esc(log_dir);

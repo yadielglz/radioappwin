@@ -4,14 +4,14 @@
   <?define CabinetCompression=medium ?>
   <?endif ?>
   <Package
-    Name="RadioApp Studio (Rust)"
+    Name="RadioApp Studio"
     Manufacturer="Glz Technical Services | Glz Tech"
-    Version="1.51.2"
-    UpgradeCode="{F4B9E21C-8D3A-4C71-9E2B-7A6D4183C502}"
+    Version="26.1214.2100"
+    UpgradeCode="{A2141043-45E0-449B-B425-E59AE5E5B38F}"
     Scope="perMachine"
     InstallerVersion="500">
 
-    <SummaryInformation Description="RadioApp Studio 1.51.2 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
+    <SummaryInformation Description="RadioApp Studio 26.1214.2100 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of RadioApp Studio is already installed." AllowSameVersionUpgrades="yes" Schedule="afterInstallValidate" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="$(var.CabinetCompression)" />
 
@@ -25,39 +25,39 @@
     </Feature>
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="RadioAppStudio" />
+      <Directory Id="INSTALLFOLDER" Name="RadioApp" />
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="RadioApp Studio" />
+      <Directory Id="ApplicationProgramsFolder" Name="RadioApp" />
     </StandardDirectory>
 
     <ComponentGroup Id="PublishedFiles" Directory="INSTALLFOLDER">
-      <File Id="RadioAppStudioExe" Source="../../target/release/radioapp-studio.exe" KeyPath="yes" />
+      <File Id="RadioAppExe" Name="RadioApp.exe" Source="../../target/release/radioapp-studio.exe" KeyPath="yes" />
     </ComponentGroup>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="{8C21A910-6F44-4B18-A23D-514F8E22B710}">
+      <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="{547031EC-44E4-42C0-BB0D-BBACC1D1F274}">
         <Shortcut Id="StartMenuShortcut"
                   Name="RadioApp Studio"
-                  Description="RadioApp Studio Native Rust Broadcast Console"
-                  Target="[INSTALLFOLDER]radioapp-studio.exe"
+                  Description="RadioApp Studio Broadcast Console"
+                  Target="[INSTALLFOLDER]RadioApp.exe"
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="RadioAppIcon" />
         <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
-        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioAppStudioRust" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioApp" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
     <StandardDirectory Id="DesktopFolder">
-      <Component Id="DesktopShortcutComponent" Guid="{2E5D091F-3B22-4E6D-9F02-887C1A6D4311}">
+      <Component Id="DesktopShortcutComponent" Guid="{171DE9C0-CE13-57C5-AF0D-709AAF332781}">
         <Shortcut Id="DesktopShortcut"
                   Name="RadioApp Studio"
-                  Description="RadioApp Studio Native Rust Broadcast Console"
-                  Target="[INSTALLFOLDER]radioapp-studio.exe"
+                  Description="RadioApp Studio Broadcast Console"
+                  Target="[INSTALLFOLDER]RadioApp.exe"
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="RadioAppIcon" />
-        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioAppStudioRust" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Glz Tech\RadioApp" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
   </Package>
