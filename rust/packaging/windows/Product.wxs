@@ -6,13 +6,14 @@
   <Package
     Name="RadioApp Studio"
     Manufacturer="Glz Technical Services | Glz Tech"
-    Version="26.1214.2100"
+    Version="26.1214.2101"
     UpgradeCode="{A2141043-45E0-449B-B425-E59AE5E5B38F}"
     Scope="perMachine"
     InstallerVersion="500">
 
-    <SummaryInformation Description="RadioApp Studio 26.1214.2100 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
+    <SummaryInformation Description="RadioApp Studio 26.1214.2101 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of RadioApp Studio is already installed." AllowSameVersionUpgrades="yes" Schedule="afterInstallValidate" />
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="$(var.CabinetCompression)" />
 
     <Icon Id="RadioAppIcon" SourceFile="RadioAppIcon.ico" />
@@ -33,7 +34,9 @@
     </StandardDirectory>
 
     <ComponentGroup Id="PublishedFiles" Directory="INSTALLFOLDER">
-      <File Id="RadioAppExe" Name="RadioApp.exe" Source="../../target/release/radioapp-studio.exe" KeyPath="yes" />
+      <Component Id="RadioAppExeComponent" Guid="{D3A8F1C4-7B29-4E51-9A06-2F8C1E74B301}">
+        <File Id="RadioAppExe" Name="RadioApp.exe" Source="../../target/release/radioapp-studio.exe" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <StandardDirectory Id="ProgramMenuFolder">

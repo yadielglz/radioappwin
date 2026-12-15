@@ -145,7 +145,25 @@ impl eframe::App for RadioAppStudio {
     }
 }
 
-fn main() -> eframe::Result<()> {
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("RadioApp Studio encountered an unexpected error:\n{info}");
+        radioapp_core::services::log::log_error("CRASH", &msg);
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("RadioApp Studio — Startup / Runtime Error")
+            .set_description(&format!(
+                "{msg}\n\nLog folder: {}",
+                radioapp_core::services::log::logs_folder().display()
+            ))
+            .show();
+    }));
+
+    radioapp_core::services::log::log_info(
+        "STARTUP",
+        &format!("Launching {}", AppVersionInfo::DISPLAY_TITLE),
+    );
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(AppVersionInfo::DISPLAY_TITLE)
@@ -154,9 +172,21 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    if let Err(err) = eframe::run_native(
         AppVersionInfo::PRODUCT_NAME,
         options,
         Box::new(|_cc| Ok(Box::new(RadioAppStudio::new()))),
-    )
+    ) {
+        let msg = format!("Failed to initialize RadioApp Studio window/graphics:\n{err}");
+        radioapp_core::services::log::log_error("STARTUP", &msg);
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("RadioApp Studio — Launch Failed")
+            .set_description(&format!(
+                "{msg}\n\nLog folder: {}",
+                radioapp_core::services::log::logs_folder().display()
+            ))
+            .show();
+    }
 }
+

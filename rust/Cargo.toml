@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "26.1214.2100"
+version = "26.1214.2101"
 edition = "2021"
 authors = ["Glz Technical Services | Glz Tech"]
 license = "Proprietary"

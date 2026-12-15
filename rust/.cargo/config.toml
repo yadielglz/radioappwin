@@ -1,0 +1,4 @@
+# Statically link the MSVC C runtime on Windows 11 x64 so RadioApp.exe
+# has zero dependency on VCRUNTIME140.dll / VC++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
