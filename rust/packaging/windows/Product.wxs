@@ -6,12 +6,12 @@
   <Package
     Name="RadioApp Studio"
     Manufacturer="Glz Technical Services | Glz Tech"
-    Version="26.1214.2101"
+    Version="26.1214.2102"
     UpgradeCode="{A2141043-45E0-449B-B425-E59AE5E5B38F}"
     Scope="perMachine"
     InstallerVersion="500">
 
-    <SummaryInformation Description="RadioApp Studio 26.1214.2101 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
+    <SummaryInformation Description="RadioApp Studio 26.1214.2102 Native Rust Edition (Windows 11 x64)" Manufacturer="Glz Technical Services | Glz Tech" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of RadioApp Studio is already installed." AllowSameVersionUpgrades="yes" Schedule="afterInstallValidate" />
     <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="$(var.CabinetCompression)" />

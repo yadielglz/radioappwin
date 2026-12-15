@@ -3,8 +3,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct AppVersionInfo;
 
 impl AppVersionInfo {
-    pub const VERSION: &'static str = "26.1214.2101";
-    pub const DISPLAY_TITLE: &'static str = "RadioApp Studio — v26.1214.2101 (Rust)";
+    pub const VERSION: &'static str = "26.1214.2102";
+    pub const DISPLAY_TITLE: &'static str = "RadioApp Studio — v26.1214.2102 (Rust)";
     pub const PRODUCT_NAME: &'static str = "RadioApp Studio";
     pub const MANUFACTURER: &'static str = "Glz Technical Services | Glz Tech";
     pub const DEFAULT_GITHUB_REPOSITORY: &'static str = "yadielglz/radioappwin";

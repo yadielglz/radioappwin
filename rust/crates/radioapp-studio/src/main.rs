@@ -145,6 +145,121 @@ impl eframe::App for RadioAppStudio {
     }
 }
 
+fn build_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::wgpu;
+    use std::sync::Arc;
+
+    let backends = wgpu::Backends::from_env()
+        .unwrap_or(wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::GL);
+
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+            eframe::egui_wgpu::WgpuSetupCreateNew {
+                instance_descriptor: wgpu::InstanceDescriptor {
+                    backends,
+                    flags: wgpu::InstanceFlags::from_build_config().with_env(),
+                    backend_options: wgpu::BackendOptions::from_env_or_default(),
+                },
+                power_preference: wgpu::PowerPreference::from_env()
+                    .unwrap_or(wgpu::PowerPreference::HighPerformance),
+                native_adapter_selector: Some(Arc::new(|adapters, surface| {
+                    let score = |adapter: &wgpu::Adapter| -> i32 {
+                        let info = adapter.get_info();
+                        let backend_bonus = match info.backend {
+                            wgpu::Backend::Dx12 | wgpu::Backend::Vulkan | wgpu::Backend::Metal => {
+                                20
+                            }
+                            wgpu::Backend::Gl => 5,
+                            _ => 0,
+                        };
+                        let device_score = match info.device_type {
+                            wgpu::DeviceType::DiscreteGpu => 100,
+                            wgpu::DeviceType::IntegratedGpu => 90,
+                            wgpu::DeviceType::VirtualGpu => 80,
+                            // Microsoft Basic Render Driver (DX12 WARP) / Mesa llvmpipe:
+                            // guarantees RadioApp launches on Windows Cloud VMs & RDP sessions!
+                            wgpu::DeviceType::Cpu => 50,
+                            wgpu::DeviceType::Other => 40,
+                        };
+                        device_score + backend_bonus
+                    };
+
+                    for adapter in adapters {
+                        let info = adapter.get_info();
+                        let compatible = surface.is_none_or(|s| adapter.is_surface_supported(s));
+                        radioapp_core::services::log::log_info(
+                            "GRAPHICS",
+                            &format!(
+                                "Adapter: '{}' ({:?}, {:?}, compatible={})",
+                                info.name, info.device_type, info.backend, compatible
+                            ),
+                        );
+                    }
+
+                    let chosen = adapters
+                        .iter()
+                        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                        .max_by_key(|a| score(a))
+                        .or_else(|| adapters.iter().max_by_key(|a| score(a)))
+                        .cloned();
+
+                    match chosen {
+                        Some(adapter) => {
+                            let info = adapter.get_info();
+                            radioapp_core::services::log::log_info(
+                                "GRAPHICS",
+                                &format!(
+                                    "Selected WGPU adapter: '{}' ({:?}, {:?})",
+                                    info.name, info.device_type, info.backend
+                                ),
+                            );
+                            Ok(adapter)
+                        }
+                        None => Err(
+                            "No compatible DirectX 12, Vulkan, OpenGL, or software (WARP) graphics adapter was found."
+                                .to_string(),
+                        ),
+                    }
+                })),
+                device_descriptor: Arc::new(|adapter| {
+                    let limits = wgpu::Limits::downlevel_webgl2_defaults()
+                        .using_resolution(adapter.limits());
+                    wgpu::DeviceDescriptor {
+                        label: Some("RadioApp Studio WGPU Device"),
+                        required_features: wgpu::Features::default(),
+                        required_limits: limits,
+                        memory_hints: wgpu::MemoryHints::default(),
+                    }
+                }),
+                trace_path: std::env::var("WGPU_TRACE").ok().map(std::path::PathBuf::from),
+            },
+        ),
+        ..Default::default()
+    }
+}
+
+fn select_renderer() -> eframe::Renderer {
+    if let Ok(pref) = std::env::var("RADIOAPP_RENDERER") {
+        match pref.trim().to_ascii_lowercase().as_str() {
+            "glow" | "opengl" => return eframe::Renderer::Glow,
+            "wgpu" | "dx12" | "vulkan" => return eframe::Renderer::Wgpu,
+            _ => {}
+        }
+    }
+
+    // Windows 11 Cloud VMs & RDP sessions only expose OpenGL 1.1 (GDI Generic),
+    // which causes egui_glow to fail. WGPU uses DirectX 12 hardware OR Microsoft's
+    // built-in WARP software rasterizer, working everywhere on Windows 10/11.
+    #[cfg(target_os = "windows")]
+    {
+        eframe::Renderer::Wgpu
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        eframe::Renderer::Glow
+    }
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("RadioApp Studio encountered an unexpected error:\n{info}");
@@ -159,9 +274,14 @@ fn main() {
             .show();
     }));
 
+    let renderer = select_renderer();
     radioapp_core::services::log::log_info(
         "STARTUP",
-        &format!("Launching {}", AppVersionInfo::DISPLAY_TITLE),
+        &format!(
+            "Launching {} (renderer={})",
+            AppVersionInfo::DISPLAY_TITLE,
+            renderer
+        ),
     );
 
     let options = eframe::NativeOptions {
@@ -169,6 +289,8 @@ fn main() {
             .with_title(AppVersionInfo::DISPLAY_TITLE)
             .with_inner_size([1420.0, 860.0])
             .with_min_inner_size([1060.0, 700.0]),
+        renderer,
+        wgpu_options: build_wgpu_options(),
         ..Default::default()
     };
 
@@ -189,4 +311,5 @@ fn main() {
             .show();
     }
 }
+
 

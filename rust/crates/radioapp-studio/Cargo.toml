@@ -15,7 +15,7 @@ path = "src/main.rs"
 radioapp-core = { path = "../radioapp-core" }
 chrono = "0.4"
 cpal = "0.15"
-eframe = { version = "0.31", default-features = true }
+eframe = { version = "0.31", default-features = true, features = ["wgpu"] }
 egui = "0.31"
 rfd = "0.15"
 walkdir = "2"
