@@ -145,12 +145,21 @@ impl eframe::App for RadioAppStudio {
     }
 }
 
+fn default_wgpu_backends() -> eframe::wgpu::Backends {
+    use eframe::wgpu;
+    #[cfg(target_os = "windows")]
+    let fallback = wgpu::Backends::DX12 | wgpu::Backends::VULKAN;
+    #[cfg(not(target_os = "windows"))]
+    let fallback = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+
+    wgpu::Backends::from_env().unwrap_or(fallback)
+}
+
 fn build_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::wgpu;
     use std::sync::Arc;
 
-    let backends = wgpu::Backends::from_env()
-        .unwrap_or(wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::GL);
+    let backends = default_wgpu_backends();
 
     eframe::egui_wgpu::WgpuConfiguration {
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
@@ -311,5 +320,55 @@ fn main() {
             .show();
     }
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_graphics_tests {
+    use super::*;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+    fn block_on<F: Future>(mut fut: F) -> F::Output {
+        fn clone(_: *const ()) -> RawWaker {
+            RawWaker::new(std::ptr::null(), &VTABLE)
+        }
+        fn noop(_: *const ()) {}
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = unsafe { Pin::new_unchecked(&mut fut) };
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(out) => return out,
+                Poll::Pending => std::thread::yield_now(),
+            }
+        }
+    }
+
+    #[test]
+    fn windows_dx12_or_warp_adapter_and_device_initialize_cleanly() {
+        let cfg = build_wgpu_options();
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = cfg.wgpu_setup else {
+            panic!("Expected WgpuSetup::CreateNew");
+        };
+        let instance = eframe::wgpu::Instance::new(&setup.instance_descriptor);
+        let adapters = instance.enumerate_adapters(setup.instance_descriptor.backends);
+        assert!(
+            !adapters.is_empty(),
+            "Expected at least one DX12/WARP adapter on Windows (got 0 — is wgpu/dx12 enabled?)"
+        );
+        let selector = setup.native_adapter_selector.expect("adapter selector");
+        let adapter = selector(&adapters, None).expect("adapter selection failed");
+        let info = adapter.get_info();
+        eprintln!(
+            "CI verified Windows WGPU adapter: '{}' ({:?}, {:?})",
+            info.name, info.device_type, info.backend
+        );
+        let desc = (setup.device_descriptor)(&adapter);
+        let (_device, _queue) = block_on(adapter.request_device(&desc, None))
+            .expect("Failed to create WGPU device on Windows DX12/WARP adapter");
+    }
+}
+
 
 
