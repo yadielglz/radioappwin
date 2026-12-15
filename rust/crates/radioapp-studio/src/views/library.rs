@@ -1,10 +1,11 @@
-use egui::{Margin, RichText, Ui};
+use egui::{Color32, Margin, RichText, Ui, vec2};
 use radioapp_core::models::{Playset, PlaysetKind};
 use radioapp_core::services::PlaysetService;
 use std::path::PathBuf;
 
 use crate::state::StudioState;
 use crate::theme::*;
+use crate::widgets::{icon_button, icon_nav_button, icon_text_button, IconKind};
 
 pub fn render_library_view(ui: &mut Ui, state: &mut StudioState) {
     egui::SidePanel::left("playsets_sidebar")
@@ -34,7 +35,18 @@ fn render_playsets_panel(ui: &mut Ui, state: &mut StudioState) {
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut state.new_playset_smart, "Smart Rule");
-            if ui.button("+ Create").clicked() && !state.new_playset_name.trim().is_empty() {
+            if icon_text_button(
+                ui,
+                IconKind::Plus,
+                "Create",
+                PRIMARY,
+                PRIMARY_GLOW,
+                Color32::WHITE,
+                Color32::WHITE,
+            )
+            .clicked()
+                && !state.new_playset_name.trim().is_empty()
+            {
                 let mut ps = Playset {
                     name: state.new_playset_name.trim().to_string(),
                     kind: if state.new_playset_smart {
@@ -61,7 +73,14 @@ fn render_playsets_panel(ui: &mut Ui, state: &mut StudioState) {
             .max_height(260.0)
             .show(ui, |ui| {
                 let all_sel = state.selected_playset_id.is_none();
-                if ui.selectable_label(all_sel, format!("📚 All Library ({} tracks)", state.library.len())).clicked() {
+                if icon_nav_button(
+                    ui,
+                    IconKind::Library,
+                    &format!("All Library ({} tracks)", state.library.len()),
+                    all_sel,
+                )
+                .clicked()
+                {
                     state.selected_playset_id = None;
                 }
                 for ps in &state.playsets {
@@ -72,7 +91,17 @@ fn render_playsets_panel(ui: &mut Ui, state: &mut StudioState) {
                             state.selected_playset_id = Some(ps.id);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
+                            if icon_button(
+                                ui,
+                                IconKind::Close,
+                                vec2(22.0, 20.0),
+                                "Delete playset",
+                                BG_CARD,
+                                DANGER_RED_SOFT,
+                                TEXT_MUTED,
+                            )
+                            .clicked()
+                            {
                                 delete_ps_id = Some(ps.id);
                             }
                             if ui.small_button("+Q").on_hover_text("Enqueue entire playset").clicked() {
@@ -132,7 +161,17 @@ fn render_playsets_panel(ui: &mut Ui, state: &mut StudioState) {
                     }
                 } else {
                     ui.separator();
-                    if ui.button("Export Playset (.m3u8)").clicked() {
+                    if icon_text_button(
+                        ui,
+                        IconKind::Export,
+                        "Export Playset (.m3u8)",
+                        BG_CARD,
+                        BORDER_MEDIUM,
+                        TEXT_PRIMARY,
+                        ACCENT_CYAN,
+                    )
+                    .clicked()
+                    {
                         let ps = state.playsets[ps_idx].clone();
                         if let Some(target) = rfd::FileDialog::new()
                             .set_file_name(format!("{}.m3u8", ps.name))
@@ -155,7 +194,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
     card_frame().show(ui, |ui| {
         // Top Toolbar: Import Files, Import Folder, Import Playlist, Analyze All, Search & Category filter
         ui.horizontal_wrapped(|ui| {
-            if ui.button("➕ Import Files").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Plus,
+                "Import Files",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                PRIMARY_GLOW,
+            )
+            .clicked()
+            {
                 if let Some(files) = rfd::FileDialog::new()
                     .add_filter("Audio Files", &["mp3", "wav", "flac", "m4a", "aac", "ogg"])
                     .pick_files()
@@ -168,7 +217,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                     state.import_files(files, &cat, "");
                 }
             }
-            if ui.button("📁 Import Folder").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Folder,
+                "Import Folder",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                WARNING_AMBER,
+            )
+            .clicked()
+            {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     let cat = if state.library_category_filter == "All" {
                         "Music".to_string()
@@ -178,7 +237,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                     state.import_folder(&folder, &cat, "");
                 }
             }
-            if ui.button("📜 Import Playlist").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Playlist,
+                "Import Playlist",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                ACCENT_CYAN,
+            )
+            .clicked()
+            {
                 if let Some(pl) = rfd::FileDialog::new()
                     .add_filter("Playlists", &["m3u8", "m3u", "pls", "json"])
                     .pick_file()
@@ -190,7 +259,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                     state.import_files(paths, "Music", "");
                 }
             }
-            if ui.button("⚡ Analyze Unanalyzed").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Bolt,
+                "Analyze Unanalyzed",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                LIVE_GREEN_GLOW,
+            )
+            .clicked()
+            {
                 let targets: Vec<(i32, String)> = state
                     .library
                     .iter()
@@ -199,7 +278,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                     .collect();
                 state.analyze_tracks_async(targets);
             }
-            if ui.button("⏹ Stop PFL").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Stop,
+                "Stop PFL",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                DANGER_RED,
+            )
+            .clicked()
+            {
                 state.engine.stop_pfl();
             }
 
@@ -293,13 +382,33 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                             ui.label(RichText::new(item.bpm_text()).monospace());
                             ui.label(RichText::new(item.loudness_text()).monospace());
                             ui.horizontal(|ui| {
-                                if ui.small_button("▶").on_hover_text("Load & Play Now").clicked() {
+                                if icon_button(
+                                    ui,
+                                    IconKind::Play,
+                                    vec2(24.0, 20.0),
+                                    "Load & Play Now",
+                                    BG_CARD,
+                                    LIVE_GREEN_SOFT,
+                                    LIVE_GREEN_GLOW,
+                                )
+                                .clicked()
+                                {
                                     to_play = Some(item.clone());
                                 }
                                 if ui.small_button("+Q").on_hover_text("Add to Playout Queue").clicked() {
                                     to_enqueue = Some(item.clone());
                                 }
-                                if ui.small_button("🎧").on_hover_text("PFL Audition").clicked() {
+                                if icon_button(
+                                    ui,
+                                    IconKind::Headphones,
+                                    vec2(24.0, 20.0),
+                                    "PFL Audition",
+                                    BG_CARD,
+                                    BG_CARD_HOVER,
+                                    ACCENT_CYAN,
+                                )
+                                .clicked()
+                                {
                                     to_pfl = Some(item.file_path.clone());
                                 }
                                 if let Some(pid) = state.selected_playset_id {
@@ -312,7 +421,17 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                                         to_add_to_ps = Some((pid, item.id));
                                     }
                                 }
-                                if ui.small_button("🗑").clicked() {
+                                if icon_button(
+                                    ui,
+                                    IconKind::Trash,
+                                    vec2(24.0, 20.0),
+                                    "Remove from library",
+                                    BG_CARD,
+                                    DANGER_RED_SOFT,
+                                    TEXT_MUTED,
+                                )
+                                .clicked()
+                                {
                                     to_delete_id = Some(item.id);
                                 }
                             });
@@ -375,10 +494,30 @@ fn render_library_table_panel(ui: &mut Ui, state: &mut StudioState) {
                         if ui.add(egui::DragValue::new(&mut outro_s).speed(0.1).prefix("Outro: ").suffix("s")).changed() {
                             item.outro_cue_ms = if outro_s > 0.05 { Some((outro_s * 1000.0) as i32) } else { None };
                         }
-                        if ui.button("💾 Save Track").clicked() {
+                        if icon_text_button(
+                            ui,
+                            IconKind::Save,
+                            "Save Track",
+                            PRIMARY,
+                            PRIMARY_GLOW,
+                            Color32::WHITE,
+                            Color32::WHITE,
+                        )
+                        .clicked()
+                        {
                             save_clicked = true;
                         }
-                        if ui.button("⚡ Re-Analyze").clicked() {
+                        if icon_text_button(
+                            ui,
+                            IconKind::Bolt,
+                            "Re-Analyze",
+                            BG_CARD,
+                            BORDER_MEDIUM,
+                            TEXT_PRIMARY,
+                            LIVE_GREEN_GLOW,
+                        )
+                        .clicked()
+                        {
                             analyze_clicked = true;
                         }
                     });

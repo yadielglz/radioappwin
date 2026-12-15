@@ -115,11 +115,11 @@ fn cloud_keep_alive_updates_state_safely() {
 
 #[test]
 fn git_update_service_compares_versions_accurately() {
-    assert!(GitUpdateService::is_newer_version("26.1125.1210", "26.1214.2103"));
-    assert!(GitUpdateService::is_newer_version("26.1214.2100", "26.1214.2103"));
-    assert!(GitUpdateService::is_newer_version("v26.1125.1210", "v26.1214.2103"));
-    assert!(!GitUpdateService::is_newer_version("26.1214.2103", "26.1214.2103"));
-    assert!(!GitUpdateService::is_newer_version("26.1214.2103", "26.1125.1210"));
+    assert!(GitUpdateService::is_newer_version("26.1125.1210", "26.1214.2104"));
+    assert!(GitUpdateService::is_newer_version("26.1214.2100", "26.1214.2104"));
+    assert!(GitUpdateService::is_newer_version("v26.1125.1210", "v26.1214.2104"));
+    assert!(!GitUpdateService::is_newer_version("26.1214.2104", "26.1214.2104"));
+    assert!(!GitUpdateService::is_newer_version("26.1214.2104", "26.1125.1210"));
     assert!(GitUpdateService::is_newer_version("26.1120.1000", "26.1123.1000"));
 }
 
@@ -140,17 +140,17 @@ fn git_update_service_parses_win11_and_debian_release_assets_and_skips_drafts() 
         "assets": []
       },
       {
-        "tag_name": "v26.1214.2103",
-        "name": "RadioApp Studio 26.1214.2103 (Rust — Win11 x64 + Debian)",
+        "tag_name": "v26.1214.2104",
+        "name": "RadioApp Studio 26.1214.2104 (Rust — Win11 x64 + Debian)",
         "draft": false,
         "body": "Rust release.",
-        "html_url": "https://github.com/yadielglz/radioappwin/releases/tag/v26.1214.2103",
+        "html_url": "https://github.com/yadielglz/radioappwin/releases/tag/v26.1214.2104",
         "published_at": "2026-12-14T23:00:00Z",
         "assets": [
-          { "name": "RadioApp-26.1214.2103-Win64-Setup.msi", "url": "https://api.github.com/repos/yadielglz/radioappwin/releases/assets/101", "browser_download_url": "https://example.com/setup.msi", "size": 5500000, "content_type": "application/octet-stream" },
-          { "name": "RadioApp-26.1214.2103-Win64-Portable.zip", "browser_download_url": "https://example.com/portable.zip", "size": 6600000, "content_type": "application/zip" },
-          { "name": "radioapp-studio_26.1214.2103_amd64.deb", "browser_download_url": "https://example.com/app.deb", "size": 8900000, "content_type": "application/vnd.debian.binary-package" },
-          { "name": "radioapp-studio-26.1214.2103-linux-amd64.tar.gz", "browser_download_url": "https://example.com/app.tar.gz", "size": 10000000, "content_type": "application/gzip" }
+          { "name": "RadioApp-26.1214.2104-Win64-Setup.msi", "url": "https://api.github.com/repos/yadielglz/radioappwin/releases/assets/101", "browser_download_url": "https://example.com/setup.msi", "size": 5500000, "content_type": "application/octet-stream" },
+          { "name": "RadioApp-26.1214.2104-Win64-Portable.zip", "browser_download_url": "https://example.com/portable.zip", "size": 6600000, "content_type": "application/zip" },
+          { "name": "radioapp-studio_26.1214.2104_amd64.deb", "browser_download_url": "https://example.com/app.deb", "size": 8900000, "content_type": "application/vnd.debian.binary-package" },
+          { "name": "radioapp-studio-26.1214.2104-linux-amd64.tar.gz", "browser_download_url": "https://example.com/app.tar.gz", "size": 10000000, "content_type": "application/gzip" }
         ]
       }
     ]
@@ -159,20 +159,20 @@ fn git_update_service_parses_win11_and_debian_release_assets_and_skips_drafts() 
     let res = GitUpdateService::parse_releases_json(sample_json, "26.1125.1210");
     assert!(res.success);
     assert!(res.update_available);
-    assert_eq!("26.1214.2103", res.latest_version);
-    assert_eq!("RadioApp-26.1214.2103-Win64-Setup.msi", res.msi_asset.as_ref().unwrap().name);
+    assert_eq!("26.1214.2104", res.latest_version);
+    assert_eq!("RadioApp-26.1214.2104-Win64-Setup.msi", res.msi_asset.as_ref().unwrap().name);
     assert_eq!("https://api.github.com/repos/yadielglz/radioappwin/releases/assets/101", res.msi_asset.as_ref().unwrap().api_url);
-    assert_eq!("RadioApp-26.1214.2103-Win64-Portable.zip", res.portable_zip_asset.as_ref().unwrap().name);
-    assert_eq!("radioapp-studio_26.1214.2103_amd64.deb", res.deb_asset.as_ref().unwrap().name);
-    assert_eq!("radioapp-studio-26.1214.2103-linux-amd64.tar.gz", res.linux_tar_asset.as_ref().unwrap().name);
+    assert_eq!("RadioApp-26.1214.2104-Win64-Portable.zip", res.portable_zip_asset.as_ref().unwrap().name);
+    assert_eq!("radioapp-studio_26.1214.2104_amd64.deb", res.deb_asset.as_ref().unwrap().name);
+    assert_eq!("radioapp-studio-26.1214.2104-linux-amd64.tar.gz", res.linux_tar_asset.as_ref().unwrap().name);
 
-    let up_to_date = GitUpdateService::parse_releases_json(sample_json, "26.1214.2103");
+    let up_to_date = GitUpdateService::parse_releases_json(sample_json, "26.1214.2104");
     assert!(up_to_date.success);
     assert!(!up_to_date.update_available);
 }
 
 #[test]
-fn app_settings_defaults_and_version_match_v26_1214_2103() {
+fn app_settings_defaults_and_version_match_v26_1214_2104() {
     let settings = AppSettings::default();
     assert!(settings.cloud_unattended_mode_enabled);
     assert!(settings.auto_fallback_to_headless_clock);
@@ -180,7 +180,7 @@ fn app_settings_defaults_and_version_match_v26_1214_2103() {
     assert!(settings.elevate_process_priority);
     assert!(settings.auto_check_for_updates_on_startup);
     assert_eq!(AppVersionInfo::DEFAULT_GITHUB_REPOSITORY, settings.git_update_repository);
-    assert_eq!("26.1214.2103", AppVersionInfo::VERSION);
+    assert_eq!("26.1214.2104", AppVersionInfo::VERSION);
     assert_eq!(TransitionMode::RadioGapless, settings.transition_mode);
     assert_eq!(1, settings.radio_id_tolerance_before_minutes);
 }
@@ -194,19 +194,19 @@ fn git_update_service_validates_msi_zip_deb_and_builds_elevated_scripts() {
     let err = GitUpdateService::validate_downloaded_package(&bad_msi).unwrap_err();
     assert!(err.contains("not a valid Windows Installer"));
 
-    let valid_msi = tmp.path().join("RadioApp-26.1214.2103-Win64-Setup.msi");
+    let valid_msi = tmp.path().join("RadioApp-26.1214.2104-Win64-Setup.msi");
     let mut msi_bytes = vec![0u8; 8192];
     msi_bytes[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
     fs::write(&valid_msi, &msi_bytes).unwrap();
     assert!(GitUpdateService::validate_downloaded_package(&valid_msi).is_ok());
 
-    let valid_zip = tmp.path().join("RadioApp-26.1214.2103-Win64-Portable.zip");
+    let valid_zip = tmp.path().join("RadioApp-26.1214.2104-Win64-Portable.zip");
     let mut zip_bytes = vec![0u8; 8192];
     zip_bytes[..4].copy_from_slice(b"PK\x03\x04");
     fs::write(&valid_zip, &zip_bytes).unwrap();
     assert!(GitUpdateService::validate_downloaded_package(&valid_zip).is_ok());
 
-    let valid_deb = tmp.path().join("radioapp-studio_26.1214.2103_amd64.deb");
+    let valid_deb = tmp.path().join("radioapp-studio_26.1214.2104_amd64.deb");
     let mut deb_bytes = vec![0u8; 8192];
     deb_bytes[..8].copy_from_slice(b"!<arch>\n");
     fs::write(&valid_deb, &deb_bytes).unwrap();

@@ -33,6 +33,8 @@ pub const BORDER_SOFT: Color32 = Color32::from_rgb(0x1F, 0x29, 0x37);
 pub const BORDER_MEDIUM: Color32 = Color32::from_rgb(0x33, 0x41, 0x55);
 
 pub fn apply_studio_theme(ctx: &egui::Context) {
+    load_native_system_fonts(ctx);
+
     let mut style = Style::default();
     let mut visuals = Visuals::dark();
 
@@ -68,6 +70,65 @@ pub fn apply_studio_theme(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 5.0);
     ctx.set_style(style);
+}
+
+fn load_native_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    #[cfg(target_os = "windows")]
+    let ui_candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ];
+    #[cfg(not(target_os = "windows"))]
+    let ui_candidates = [
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ];
+
+    for path in ui_candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "system_ui".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "system_ui".to_owned());
+            break;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let mono_candidates = [
+        r"C:\Windows\Fonts\cascadiamono.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+    ];
+    #[cfg(not(target_os = "windows"))]
+    let mono_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    ];
+
+    for path in mono_candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "system_mono".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .insert(0, "system_mono".to_owned());
+            break;
+        }
+    }
+
+    ctx.set_fonts(fonts);
 }
 
 pub fn card_frame() -> egui::Frame {

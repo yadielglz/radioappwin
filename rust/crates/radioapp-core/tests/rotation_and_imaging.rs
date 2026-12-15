@@ -459,3 +459,54 @@ fn top_of_hour_id_avoids_early_1158_places_at_rotation_boundary_and_counts_post_
     assert_eq!(StationIdActionKind::InsertIntoQueue, rot_handoff.action);
     assert_eq!(1, rot_handoff.insert_index);
 }
+
+#[test]
+fn plan_projected_sweeper_slots_projects_across_full_hour_enforcing_max_2_and_3min_cooldown() {
+    let mut settings = AppSettings::default();
+    settings.sweepers_enabled = true;
+    // Deliberately test min=3 while max=2 to verify max_songs acts as hard ceiling!
+    settings.sweeper_min_songs = 3;
+    settings.sweeper_max_songs = 2;
+    settings.sweeper_min_cooldown_minutes = 3.0;
+    settings.sweeper_avoid_adjacent_imaging = true;
+    settings.sweeper_playback_mode = SweeperPlaybackMode::QueueBetweenTracks;
+
+    let queue = vec![
+        make_item(1, "Cry of the Soul", "Fabiola", "Music", "", 323.0, "/m/1.mp3", 0.0),
+        make_item(2, "Dame Un Chance", "Hector", "Music", "", 165.0, "/m/2.mp3", 0.0),
+        make_item(3, "Viejo Gordo", "NG2", "Music", "", 271.0, "/m/3.mp3", 0.0),
+        make_item(4, "El Jolgorio", "El Gran Combo", "Music", "", 195.0, "/m/4.mp3", 0.0),
+        make_item(5, "El Lechon", "Hector Lavoe", "Music", "", 211.0, "/m/5.mp3", 0.0),
+        make_item(6, "Station ID 30s", "Z93", "StationId", "", 32.0, "/id/1.mp3", 0.0),
+    ];
+    let is_id = vec![false, false, false, false, false, true];
+    let sweepers = vec![
+        make_item(101, "Bumper 1", "Z93", "Sweeper", "", 6.0, "/s/1.mp3", 0.0),
+        make_item(102, "Bumper 2", "Z93", "Sweeper", "", 7.0, "/s/2.mp3", 0.0),
+        make_item(103, "Bumper 3", "Z93", "Sweeper", "", 5.0, "/s/3.mp3", 0.0),
+    ];
+
+    // Starting with 2 songs already played since last sweeper → should fire before song #1,
+    // then after 2 more songs (before song #3), then after 2 more songs (before song #5),
+    // and NEVER adjacent to the Station ID!
+    let slots = ImagingPolicyService::plan_projected_sweeper_slots(
+        &queue,
+        &is_id,
+        &sweepers,
+        dt(2026, 12, 14, 22, 40, 0),
+        Duration::from_secs(35),
+        None,
+        2,
+        4, // Stale high target_interval must be clamped to max_songs = 2
+        None,
+        0,
+        &settings,
+    );
+
+    let insert_positions: Vec<usize> = slots.iter().map(|s| s.insert_before_index).collect();
+    assert_eq!(vec![0, 2, 4], insert_positions);
+    // Consecutive projected sweepers must rotate across the pool (no immediate repeat)
+    let pool_indices: Vec<usize> = slots.iter().map(|s| s.sweeper_pool_index).collect();
+    assert_eq!(vec![0, 1, 2], pool_indices);
+}
+

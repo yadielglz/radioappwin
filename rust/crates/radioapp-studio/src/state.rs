@@ -103,6 +103,8 @@ pub struct StudioState {
     pub last_sweeper_played_utc: Option<chrono::DateTime<Utc>>,
     pub last_served_id_bucket: Option<NaiveDateTime>,
     pub last_auto_dj_hour: u32,
+    pub sweeper_pool_cursor: usize,
+    pub sweeper_projection_dirty: bool,
     pub fired_schedule_keys: HashSet<String>,
     pub last_automation_tick: Instant,
     pub last_stream_reconnect_attempt: Option<Instant>,
@@ -199,10 +201,15 @@ impl StudioState {
             new_playset_smart: false,
             auto_start_os_enabled: is_auto_start_enabled(),
             songs_since_last_sweeper: 0,
-            target_sweeper_interval: settings.sweeper_min_songs.max(1),
+            target_sweeper_interval: {
+                let hi = settings.sweeper_max_songs.max(1);
+                settings.sweeper_min_songs.clamp(1, hi)
+            },
             last_sweeper_played_utc: None,
             last_served_id_bucket,
             last_auto_dj_hour: now_local.hour(),
+            sweeper_pool_cursor: 0,
+            sweeper_projection_dirty: true,
             fired_schedule_keys: HashSet::new(),
             last_automation_tick: Instant::now(),
             last_stream_reconnect_attempt: None,
@@ -219,15 +226,18 @@ impl StudioState {
             bg_rx,
         };
 
-        // Restore persisted queue if enabled
+        // Restore persisted queue if enabled (skip stale auto-projected sweepers so live policy re-projects cleanly)
         if state.settings.restore_queue_on_startup {
             let restored = state.playset_service.load_persisted_queue(&state.library);
             for (item, is_auto) in restored {
                 let badge = state.resolve_cue_badge(&item, false);
+                if is_auto && (badge == "SWP" || badge == "OVL") {
+                    continue;
+                }
                 state.queue.push(QueueEntry {
                     item,
                     is_auto_dj: is_auto,
-                    is_projected_station_id: false,
+                    is_projected_station_id: is_auto && badge == "ID",
                     is_projected_sweeper: false,
                     is_overlay_sweeper: false,
                     assigned_rotation_key: String::new(),
@@ -367,6 +377,15 @@ impl StudioState {
     }
 
     pub fn save_settings(&mut self) {
+        self.settings.sweeper_max_songs = self.settings.sweeper_max_songs.clamp(1, 30);
+        self.settings.sweeper_min_songs = self
+            .settings
+            .sweeper_min_songs
+            .clamp(1, self.settings.sweeper_max_songs);
+        self.target_sweeper_interval = self
+            .target_sweeper_interval
+            .clamp(self.settings.sweeper_min_songs, self.settings.sweeper_max_songs);
+
         self.engine.apply_settings(&self.settings, None);
         self.keep_alive.apply(
             self.settings.keep_system_awake_while_running,
@@ -378,10 +397,14 @@ impl StudioState {
             self.status_banner = "Settings saved & applied live.".to_string();
         }
         self.refresh_imaging_diagnostics();
+        self.sweeper_projection_dirty = true;
         if self.settings.auto_dj_enabled {
             self.ensure_auto_dj_queue();
+        } else {
+            self.reproject_sweepers_now();
         }
         self.recalculate_projected_times();
+        self.preload_next_from_queue();
     }
 
     pub fn refresh_imaging_diagnostics(&mut self) {
@@ -554,12 +577,14 @@ impl StudioState {
             self.settings.last_served_radio_id_hour_bucket =
                 bucket.format("%Y-%m-%d %H:%M:%S").to_string();
             let _ = self.settings_service.save(&self.settings);
+            self.songs_since_last_sweeper = 0;
             self.prune_stale_or_drifted_projected_station_ids();
         } else if effective_cat.eq_ignore_ascii_case("Sweeper") {
             self.songs_since_last_sweeper = 0;
             self.last_sweeper_played_utc = Some(now_utc);
-            let lo = self.settings.sweeper_min_songs.max(1);
-            let hi = self.settings.sweeper_max_songs.max(lo);
+            self.sweeper_pool_cursor = self.sweeper_pool_cursor.wrapping_add(1);
+            let hi = self.settings.sweeper_max_songs.max(1);
+            let lo = self.settings.sweeper_min_songs.clamp(1, hi);
             self.target_sweeper_interval = if hi > lo {
                 lo + (now_utc.timestamp().unsigned_abs() as i32 % (hi - lo + 1))
             } else {
@@ -568,6 +593,7 @@ impl StudioState {
         } else if RotationService::is_music_candidate(item, Some(&self.settings)) {
             self.songs_since_last_sweeper += 1;
         }
+        self.sweeper_projection_dirty = true;
 
         self.push_now_playing_metadata(item);
         self.write_now_playing_file(item);
@@ -598,6 +624,8 @@ impl StudioState {
             cue_badge: badge,
             source_label: source_label.to_string(),
         });
+        self.sweeper_projection_dirty = true;
+        self.reproject_sweepers_now();
         self.recalculate_projected_times();
         self.preload_next_from_queue();
         self.persist_queue_now();
@@ -706,6 +734,7 @@ impl StudioState {
                 cue_badge: String::new(),
                 source_label: "Auto-DJ".to_string(),
             });
+            self.sweeper_projection_dirty = true;
         }
 
         // Phase 2: Pre-queue 2 lead-in tracks from next hour's rotation (smooth handoff across :00!)
@@ -741,6 +770,7 @@ impl StudioState {
                         cue_badge: String::new(),
                         source_label: format!("Next Hr ({})", next_hour_rot.source_value),
                     });
+                    self.sweeper_projection_dirty = true;
                 }
             }
         }
@@ -834,46 +864,95 @@ impl StudioState {
             }
         }
 
-        // 2. Project Sweeper visibly into the queue if threshold reached and none projected yet
-        let has_projected_swp = self.queue.iter().any(|q| q.is_projected_sweeper);
-        if !has_projected_swp && self.settings.sweepers_enabled {
-            let station_id_due_soon = self.queue.first().map(|q| q.is_projected_station_id).unwrap_or(false);
-            let next_item = self.queue.first().map(|q| &q.item);
-            if ImagingPolicyService::should_trigger_sweeper(
-                self.songs_since_last_sweeper,
-                self.target_sweeper_interval,
-                Utc::now(),
-                self.last_sweeper_played_utc,
-                &self.settings,
-                self.current_track.as_ref(),
-                next_item,
-                station_id_due_soon,
-            ) {
-                if let Some(swp) = self.pick_random_sweeper() {
-                    let is_ovl = ImagingPolicyService::should_play_sweeper_as_overlay(
-                        &swp,
-                        next_item,
-                        &self.settings,
-                    );
-                    self.queue.insert(
-                        0,
-                        QueueEntry {
-                            item: swp,
-                            is_auto_dj: true,
-                            is_projected_station_id: false,
-                            is_projected_sweeper: true,
-                            is_overlay_sweeper: is_ovl,
-                            assigned_rotation_key: String::new(),
-                            projected_air_time: None,
-                            cue_badge: if is_ovl { "OVL".into() } else { "SWP".into() },
-                            source_label: if is_ovl {
-                                "Sweeper Overlay".into()
-                            } else {
-                                "Sweeper".into()
-                            },
+        // 2. Project Sweepers cleanly across the ENTIRE upcoming hour playset
+        // (enforcing min/max songs, cooldown minutes, and adjacent imaging guards).
+        let has_any_projected_swp = self.queue.iter().any(|q| q.is_projected_sweeper);
+        if self.sweeper_projection_dirty
+            || (!self.settings.sweepers_enabled && has_any_projected_swp)
+            || (self.settings.sweepers_enabled
+                && !has_any_projected_swp
+                && !self.sweeper_pool_diag.eligible.is_empty()
+                && !self.queue.is_empty())
+        {
+            self.reproject_sweepers_for(now_local, current_rem);
+        }
+    }
+
+    pub fn reproject_sweepers_now(&mut self) {
+        let now_local = Local::now().naive_local();
+        let (pos, dur) = self.engine.position_and_duration();
+        let current_rem = dur.saturating_sub(pos);
+        self.reproject_sweepers_for(now_local, current_rem);
+    }
+
+    fn reproject_sweepers_for(&mut self, now_local: NaiveDateTime, current_rem: Duration) {
+        self.sweeper_projection_dirty = false;
+
+        // Strip previously auto-projected sweepers (keep manual sweepers & Station IDs)
+        self.queue.retain(|q| !q.is_projected_sweeper);
+
+        if !self.settings.sweepers_enabled
+            || self.sweeper_pool_diag.eligible.is_empty()
+            || self.queue.is_empty()
+        {
+            return;
+        }
+
+        let base_items: Vec<LibraryItem> = self.queue.iter().map(|q| q.item.clone()).collect();
+        let is_id_flags: Vec<bool> = self
+            .queue
+            .iter()
+            .map(|q| q.is_projected_station_id)
+            .collect();
+        let last_swp_local = self
+            .last_sweeper_played_utc
+            .map(|u| u.with_timezone(&Local).naive_local());
+
+        let slots = ImagingPolicyService::plan_projected_sweeper_slots(
+            &base_items,
+            &is_id_flags,
+            &self.sweeper_pool_diag.eligible,
+            now_local,
+            current_rem,
+            self.current_track.as_ref(),
+            self.songs_since_last_sweeper,
+            self.target_sweeper_interval,
+            last_swp_local,
+            self.sweeper_pool_cursor,
+            &self.settings,
+        );
+
+        // Insert in reverse index order so earlier indices stay exact
+        for slot in slots.into_iter().rev() {
+            if let Some(swp) = self
+                .sweeper_pool_diag
+                .eligible
+                .get(slot.sweeper_pool_index)
+                .cloned()
+            {
+                let insert_idx = slot.insert_before_index.min(self.queue.len());
+                self.queue.insert(
+                    insert_idx,
+                    QueueEntry {
+                        item: swp,
+                        is_auto_dj: true,
+                        is_projected_station_id: false,
+                        is_projected_sweeper: true,
+                        is_overlay_sweeper: slot.is_overlay,
+                        assigned_rotation_key: String::new(),
+                        projected_air_time: None,
+                        cue_badge: if slot.is_overlay {
+                            "OVL".into()
+                        } else {
+                            "SWP".into()
                         },
-                    );
-                }
+                        source_label: if slot.is_overlay {
+                            "Sweeper Overlay".into()
+                        } else {
+                            "Sweeper".into()
+                        },
+                    },
+                );
             }
         }
     }
@@ -920,15 +999,6 @@ impl StudioState {
 
     fn pick_random_station_id(&self) -> Option<LibraryItem> {
         let pool = &self.station_id_pool_diag.eligible;
-        if pool.is_empty() {
-            return None;
-        }
-        let idx = (Utc::now().timestamp_nanos_opt().unwrap_or(0).unsigned_abs() as usize) % pool.len();
-        Some(pool[idx].clone())
-    }
-
-    fn pick_random_sweeper(&self) -> Option<LibraryItem> {
-        let pool = &self.sweeper_pool_diag.eligible;
         if pool.is_empty() {
             return None;
         }

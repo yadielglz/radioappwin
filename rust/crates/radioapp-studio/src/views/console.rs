@@ -1,9 +1,9 @@
-use egui::{Color32, CornerRadius, Margin, RichText, Stroke, Ui};
+use egui::{Color32, CornerRadius, Margin, RichText, Stroke, Ui, vec2};
 use radioapp_core::models::{format_duration_secs, DeckPlaybackState};
 
 use crate::state::StudioState;
 use crate::theme::*;
-use crate::widgets::{stereo_vu_meter, waveform_cue_widget};
+use crate::widgets::{icon_button, icon_text_button, stereo_vu_meter, waveform_cue_widget, IconKind};
 
 pub fn render_console_view(ui: &mut Ui, state: &mut StudioState) {
     let total_w = ui.available_width();
@@ -208,28 +208,45 @@ fn render_program_deck(ui: &mut Ui, state: &mut StudioState) {
         // Transport Controls Bar
         well_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
-                let play_label = if pb_state == DeckPlaybackState::Playing {
-                    "⏸ Pause"
-                } else {
-                    "▶ Play"
-                };
-                let play_btn = egui::Button::new(
-                    RichText::new(play_label).size(13.5).strong().color(Color32::WHITE),
+                let is_playing = pb_state == DeckPlaybackState::Playing;
+                if icon_text_button(
+                    ui,
+                    if is_playing { IconKind::Pause } else { IconKind::Play },
+                    if is_playing { "Pause" } else { "Play" },
+                    if is_playing { WARNING_AMBER_SOFT } else { PRIMARY },
+                    if is_playing { WARNING_AMBER } else { PRIMARY_GLOW },
+                    Color32::WHITE,
+                    Color32::WHITE,
                 )
-                .fill(if pb_state == DeckPlaybackState::Playing {
-                    WARNING_AMBER_SOFT
-                } else {
-                    PRIMARY
-                })
-                .stroke(Stroke::new(1.0_f32, PRIMARY_GLOW));
-                if ui.add(play_btn).clicked() {
+                .clicked()
+                {
                     state.toggle_play_pause();
                 }
 
-                if ui.button("⏹ Stop").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Stop,
+                    "Stop",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    DANGER_RED,
+                )
+                .clicked()
+                {
                     state.engine.stop();
                 }
-                if ui.button("⏮ CUE").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Cue,
+                    "CUE",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    PRIMARY_GLOW,
+                )
+                .clicked()
+                {
                     let cue_s = state
                         .current_track
                         .as_ref()
@@ -237,13 +254,43 @@ fn render_program_deck(ui: &mut Ui, state: &mut StudioState) {
                         .unwrap_or(0.0);
                     state.engine.seek_seconds(cue_s);
                 }
-                if ui.button("⏭ Smooth Mix Next").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::NextMix,
+                    "Smooth Mix Next",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    ACCENT_CYAN,
+                )
+                .clicked()
+                {
                     state.smooth_mix_next();
                 }
-                if ui.button("🎲 Auto-Pick").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Dice,
+                    "Auto-Pick",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    LIVE_GREEN_GLOW,
+                )
+                .clicked()
+                {
                     state.enqueue_random_track();
                 }
-                if ui.button("📂 Load File").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Folder,
+                    "Load File",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    WARNING_AMBER,
+                )
+                .clicked()
+                {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Audio Files", &["mp3", "wav", "flac", "m4a", "aac", "ogg"])
                         .pick_file()
@@ -330,9 +377,17 @@ fn render_metering_and_monitor(ui: &mut Ui, state: &mut StudioState) {
                     );
 
                     let muted = state.settings.local_monitor_muted;
-                    let mute_btn = egui::Button::new(if muted { "🔇 Muted" } else { "🔊 Live" })
-                        .fill(if muted { DANGER_RED_SOFT } else { BG_CARD });
-                    if ui.add(mute_btn).clicked() {
+                    if icon_text_button(
+                        ui,
+                        if muted { IconKind::SpeakerMuted } else { IconKind::SpeakerOn },
+                        if muted { "Muted" } else { "Live" },
+                        if muted { DANGER_RED_SOFT } else { BG_CARD },
+                        if muted { DANGER_RED } else { BORDER_MEDIUM },
+                        Color32::WHITE,
+                        if muted { DANGER_RED } else { LIVE_GREEN_GLOW },
+                    )
+                    .clicked()
+                    {
                         state.settings.local_monitor_muted = !muted;
                         state.engine.set_monitor_state(
                             state.settings.local_monitor_volume,
@@ -343,16 +398,30 @@ fn render_metering_and_monitor(ui: &mut Ui, state: &mut StudioState) {
 
                 ui.horizontal(|ui| {
                     let mic_on = state.engine.is_mic_talk_over_active();
-                    let mic_btn = egui::Button::new(if mic_on {
-                        "🎙 TALK-OVER ACTIVE"
-                    } else {
-                        "🎙 Talk-Over Duck"
-                    })
-                    .fill(if mic_on { WARNING_AMBER_SOFT } else { BG_CARD });
-                    if ui.add(mic_btn).clicked() {
+                    if icon_text_button(
+                        ui,
+                        IconKind::Mic,
+                        if mic_on { "TALK-OVER ACTIVE" } else { "Talk-Over Duck" },
+                        if mic_on { WARNING_AMBER_SOFT } else { BG_CARD },
+                        if mic_on { WARNING_AMBER } else { BORDER_MEDIUM },
+                        Color32::WHITE,
+                        if mic_on { WARNING_AMBER } else { PRIMARY_GLOW },
+                    )
+                    .clicked()
+                    {
                         state.engine.toggle_mic_talk_over(state.settings.mic_duck_db);
                     }
-                    if ui.button("Stop Overlays").clicked() {
+                    if icon_text_button(
+                        ui,
+                        IconKind::Stop,
+                        "Stop Overlays",
+                        BG_CARD,
+                        BORDER_MEDIUM,
+                        TEXT_PRIMARY,
+                        DANGER_RED,
+                    )
+                    .clicked()
+                    {
                         state.engine.stop_all_overlays();
                     }
                 });
@@ -478,12 +547,33 @@ fn render_playout_queue(ui: &mut Ui, state: &mut StudioState) {
                     .color(PRIMARY_GLOW),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Clear").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Trash,
+                    "Clear",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_SECONDARY,
+                    DANGER_RED,
+                )
+                .clicked()
+                {
                     state.queue.clear();
                     state.engine.clear_next();
                     state.persist_queue_now();
                 }
-                if ui.small_button("Refill Hr").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Refresh,
+                    "Refill Hr",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    PRIMARY_GLOW,
+                )
+                .clicked()
+                {
+                    state.sweeper_projection_dirty = true;
                     state.ensure_auto_dj_queue();
                 }
             });
@@ -499,12 +589,31 @@ fn render_playout_queue(ui: &mut Ui, state: &mut StudioState) {
                 .size(10.5)
                 .color(TEXT_MUTED),
         );
+        if state.settings.sweepers_enabled {
+            let swp_in_q = state
+                .queue
+                .iter()
+                .filter(|q| q.cue_badge == "SWP" || q.cue_badge == "OVL")
+                .count();
+            ui.label(
+                RichText::new(format!(
+                    "Sweepers: every {}-{} song(s) • {:.1}m cooldown • {} in queue",
+                    state.settings.sweeper_min_songs,
+                    state.settings.sweeper_max_songs,
+                    state.settings.sweeper_min_cooldown_minutes,
+                    swp_in_q
+                ))
+                .size(10.5)
+                .color(Color32::from_rgb(0xC4, 0xB5, 0xFD)),
+            );
+        }
         ui.separator();
 
         let mut remove_idx: Option<usize> = None;
         let mut play_now_idx: Option<usize> = None;
         let mut move_up_idx: Option<usize> = None;
         let mut move_down_idx: Option<usize> = None;
+        let queue_len = state.queue.len();
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -513,9 +622,11 @@ fn render_playout_queue(ui: &mut Ui, state: &mut StudioState) {
                     let is_id = entry.cue_badge == "ID";
                     let is_swp = entry.cue_badge == "SWP" || entry.cue_badge == "OVL";
                     let bg = if is_id {
-                        Color32::from_rgb(0x13, 0x2A, 0x3F)
+                        Color32::from_rgb(0x11, 0x29, 0x3E)
                     } else if is_swp {
-                        Color32::from_rgb(0x23, 0x18, 0x3D)
+                        Color32::from_rgb(0x22, 0x17, 0x3B)
+                    } else if idx == 0 {
+                        Color32::from_rgb(0x18, 0x29, 0x42)
                     } else if state.selected_queue_index == Some(idx) {
                         BG_CARD_HOVER
                     } else {
@@ -525,26 +636,59 @@ fn render_playout_queue(ui: &mut Ui, state: &mut StudioState) {
                         ACCENT_CYAN
                     } else if is_swp {
                         PURPLE_CART
+                    } else if idx == 0 {
+                        PRIMARY
                     } else {
                         BORDER_SOFT
                     };
+                    let accent_strip = if is_id {
+                        ACCENT_CYAN
+                    } else if is_swp {
+                        PURPLE_CART
+                    } else if idx == 0 {
+                        PRIMARY_GLOW
+                    } else {
+                        BORDER_MEDIUM
+                    };
 
-                    egui::Frame::new()
+                    let frame_resp = egui::Frame::new()
                         .fill(bg)
                         .stroke(Stroke::new(1.0_f32, stroke_col))
                         .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(8, 6))
+                        .inner_margin(Margin {
+                            left: 11,
+                            right: 8,
+                            top: 6,
+                            bottom: 6,
+                        })
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let total_w = ui.available_width();
+                            let btn_sz = vec2(23.0, 21.0);
+                            // Reserve fixed right width for up to 4 compact vector icon buttons
+                            let btn_count = 2usize
+                                + usize::from(idx > 0)
+                                + usize::from(idx + 1 < queue_len);
+                            let right_reserved = (btn_count as f32) * (btn_sz.x + 4.0) + 6.0;
+                            let time_w = 56.0_f32;
+                            let badge_w = if entry.cue_badge.is_empty() { 0.0 } else { 42.0 };
+                            let text_w = (total_w - time_w - badge_w - right_reserved - 14.0).max(70.0);
+
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+
                                 let air_str = entry
                                     .projected_air_time
                                     .map(|t| t.format("%H:%M:%S").to_string())
                                     .unwrap_or_else(|| format!("#{}", idx + 1));
-                                ui.label(
-                                    RichText::new(air_str)
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(TEXT_MUTED),
+                                ui.add_sized(
+                                    vec2(time_w, 28.0),
+                                    egui::Label::new(
+                                        RichText::new(air_str)
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(if idx == 0 { PRIMARY_GLOW } else { TEXT_MUTED }),
+                                    ),
                                 );
 
                                 if !entry.cue_badge.is_empty() {
@@ -557,45 +701,117 @@ fn render_playout_queue(ui: &mut Ui, state: &mut StudioState) {
                                     badge(ui, &entry.cue_badge, b_bg, b_fg);
                                 }
 
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(&entry.item.title)
-                                            .size(12.0)
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    );
-                                    let sub = if entry.item.artist.trim().is_empty() {
-                                        format!("{} • {}", entry.source_label, entry.item.duration_text())
-                                    } else {
-                                        format!(
-                                            "{} • {} • {}",
-                                            entry.item.artist,
-                                            entry.item.duration_text(),
-                                            entry.source_label
+                                // Non-overlapping truncated title + subtitle column
+                                let sub = if entry.item.artist.trim().is_empty() {
+                                    format!("{} • {}", entry.source_label, entry.item.duration_text())
+                                } else {
+                                    format!(
+                                        "{} • {} • {}",
+                                        entry.item.artist,
+                                        entry.item.duration_text(),
+                                        entry.source_label
+                                    )
+                                };
+                                let tooltip = format!("{}\n{}", entry.item.title, sub);
+                                ui.allocate_ui_with_layout(
+                                    vec2(text_w, 32.0),
+                                    egui::Layout::top_down(egui::Align::LEFT),
+                                    |ui| {
+                                        ui.set_max_width(text_w);
+                                        ui.spacing_mut().item_spacing.y = 1.0;
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&entry.item.title)
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .truncate(),
                                         )
-                                    };
-                                    ui.label(RichText::new(sub).size(10.5).color(TEXT_MUTED));
-                                });
+                                        .on_hover_text(&tooltip);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&sub).size(10.5).color(TEXT_MUTED),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&tooltip);
+                                    },
+                                );
 
+                                // Crisp right-aligned vector icon buttons
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.small_button("✕").clicked() {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        if icon_button(
+                                            ui,
+                                            IconKind::Close,
+                                            btn_sz,
+                                            "Remove from queue",
+                                            BG_WELL,
+                                            DANGER_RED_SOFT,
+                                            TEXT_MUTED,
+                                        )
+                                        .clicked()
+                                        {
                                             remove_idx = Some(idx);
                                         }
-                                        if idx + 1 < state.queue.len() && ui.small_button("↓").clicked() {
+                                        if idx + 1 < queue_len
+                                            && icon_button(
+                                                ui,
+                                                IconKind::Down,
+                                                btn_sz,
+                                                "Move down",
+                                                BG_WELL,
+                                                BG_CARD_HOVER,
+                                                TEXT_SECONDARY,
+                                            )
+                                            .clicked()
+                                        {
                                             move_down_idx = Some(idx);
                                         }
-                                        if idx > 0 && ui.small_button("↑").clicked() {
+                                        if idx > 0
+                                            && icon_button(
+                                                ui,
+                                                IconKind::Up,
+                                                btn_sz,
+                                                "Move up",
+                                                BG_WELL,
+                                                BG_CARD_HOVER,
+                                                TEXT_SECONDARY,
+                                            )
+                                            .clicked()
+                                        {
                                             move_up_idx = Some(idx);
                                         }
-                                        if ui.small_button("▶").clicked() {
+                                        if icon_button(
+                                            ui,
+                                            IconKind::Play,
+                                            btn_sz,
+                                            "Play immediately",
+                                            BG_WELL,
+                                            LIVE_GREEN_SOFT,
+                                            LIVE_GREEN_GLOW,
+                                        )
+                                        .clicked()
+                                        {
                                             play_now_idx = Some(idx);
                                         }
                                     },
                                 );
                             });
                         });
+
+                    // Left color accent bar inside each card
+                    let r = frame_resp.response.rect;
+                    let strip = egui::Rect::from_min_max(
+                        egui::pos2(r.left() + 1.0, r.top() + 3.0),
+                        egui::pos2(r.left() + 4.5, r.bottom() - 3.0),
+                    );
+                    ui.painter()
+                        .rect_filled(strip, CornerRadius::same(2), accent_strip);
+
                     ui.add_space(4.0);
                 }
             });

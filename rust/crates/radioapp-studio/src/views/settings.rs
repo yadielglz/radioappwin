@@ -7,41 +7,41 @@ use radioapp_core::services::{recent_logs, set_auto_start_enabled};
 
 use crate::state::{SettingsSubTab, StudioState};
 use crate::theme::*;
-use crate::widgets::station_id_window_bar;
+use crate::widgets::{icon_nav_button, icon_text_button, station_id_window_bar, IconKind};
 
 pub fn render_settings_view(ui: &mut Ui, state: &mut StudioState) {
     egui::SidePanel::left("settings_subnav")
         .resizable(false)
-        .exact_width(220.0)
+        .exact_width(232.0)
         .frame(egui::Frame::new().fill(BG_APP).inner_margin(Margin::same(10)))
         .show_inside(ui, |ui| {
             card_frame().show(ui, |ui| {
                 ui.label(RichText::new("STUDIO SETTINGS").size(12.5).strong().color(PRIMARY_GLOW));
                 ui.add_space(6.0);
-                for (tab, label) in [
-                    (SettingsSubTab::GeneralCloud, "⚙ General & Cloud PC"),
-                    (SettingsSubTab::SweepersAndIds, "📢 Sweepers & Station IDs"),
-                    (SettingsSubTab::AudioAndTransitions, "🎚 Audio DSP & Transitions"),
-                    (SettingsSubTab::Streaming, "📡 Live Streaming"),
-                    (SettingsSubTab::Updates, "⬆ Updates & GitHub"),
-                    (SettingsSubTab::Diagnostics, "🩺 Database & Logs"),
+                for (tab, icon, label) in [
+                    (SettingsSubTab::GeneralCloud, IconKind::Gear, "General & Cloud PC"),
+                    (SettingsSubTab::SweepersAndIds, IconKind::Megaphone, "Sweepers & Station IDs"),
+                    (SettingsSubTab::AudioAndTransitions, IconKind::Sliders, "Audio DSP & Transitions"),
+                    (SettingsSubTab::Streaming, IconKind::Broadcast, "Live Streaming"),
+                    (SettingsSubTab::Updates, IconKind::Download, "Updates & GitHub"),
+                    (SettingsSubTab::Diagnostics, IconKind::Database, "Database & Logs"),
                 ] {
-                    if ui
-                        .selectable_label(state.settings_sub_tab == tab, label)
-                        .clicked()
-                    {
+                    if icon_nav_button(ui, icon, label, state.settings_sub_tab == tab).clicked() {
                         state.settings_sub_tab = tab;
                     }
+                    ui.add_space(2.0);
                 }
                 ui.add_space(12.0);
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("💾 Save & Apply All").strong().color(Color32::WHITE),
-                        )
-                        .fill(PRIMARY),
-                    )
-                    .clicked()
+                if icon_text_button(
+                    ui,
+                    IconKind::Save,
+                    "Save & Apply All",
+                    PRIMARY,
+                    PRIMARY_GLOW,
+                    Color32::WHITE,
+                    Color32::WHITE,
+                )
+                .clicked()
                 {
                     state.save_settings();
                 }
@@ -119,7 +119,17 @@ fn render_sweepers_and_ids(ui: &mut Ui, state: &mut StudioState) {
         ui.horizontal(|ui| {
             ui.label("Sweeper Folder:");
             ui.text_edit_singleline(&mut state.settings.sweeper_folder);
-            if ui.button("Browse...").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Folder,
+                "Browse...",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                WARNING_AMBER,
+            )
+            .clicked()
+            {
                 if let Some(f) = rfd::FileDialog::new().pick_folder() {
                     state.settings.sweeper_folder = f.display().to_string();
                     state.refresh_imaging_diagnostics();
@@ -131,8 +141,22 @@ fn render_sweepers_and_ids(ui: &mut Ui, state: &mut StudioState) {
             ui.text_edit_singleline(&mut state.settings.sweeper_category_names);
         });
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut state.settings.sweeper_min_songs).range(1..=30).prefix("Min Songs: "));
-            ui.add(egui::DragValue::new(&mut state.settings.sweeper_max_songs).range(1..=30).prefix("Max Songs: "));
+            if ui
+                .add(egui::DragValue::new(&mut state.settings.sweeper_min_songs).range(1..=30).prefix("Min Songs: "))
+                .changed()
+            {
+                if state.settings.sweeper_max_songs < state.settings.sweeper_min_songs {
+                    state.settings.sweeper_max_songs = state.settings.sweeper_min_songs;
+                }
+            }
+            if ui
+                .add(egui::DragValue::new(&mut state.settings.sweeper_max_songs).range(1..=30).prefix("Max Songs: "))
+                .changed()
+            {
+                if state.settings.sweeper_min_songs > state.settings.sweeper_max_songs {
+                    state.settings.sweeper_min_songs = state.settings.sweeper_max_songs;
+                }
+            }
             ui.add(egui::DragValue::new(&mut state.settings.sweeper_min_cooldown_minutes).speed(0.5).range(0.0..=60.0).prefix("Cooldown: ").suffix("m"));
         });
         ui.horizontal(|ui| {
@@ -149,13 +173,34 @@ fn render_sweepers_and_ids(ui: &mut Ui, state: &mut StudioState) {
                         ui.selectable_value(&mut state.settings.sweeper_playback_mode, m, m.display_name());
                     }
                 });
+            if icon_text_button(
+                ui,
+                IconKind::Refresh,
+                "Apply & Re-Project Queue",
+                PURPLE_SOFT,
+                PURPLE_CART,
+                Color32::WHITE,
+                Color32::WHITE,
+            )
+            .clicked()
+            {
+                state.save_settings();
+            }
         });
         ui.checkbox(&mut state.settings.sweeper_avoid_adjacent_imaging, "Avoid Adjacent Imaging (Never stack back-to-back with IDs/Ads)");
 
+        let projected_swp_count = state.queue.iter().filter(|q| q.is_projected_sweeper).count();
         ui.label(
-            RichText::new(&state.sweeper_pool_diag.summary_text)
-                .size(11.5)
-                .color(if state.sweeper_pool_diag.eligible.is_empty() { WARNING_AMBER } else { LIVE_GREEN_GLOW }),
+            RichText::new(format!(
+                "{}  •  Active policy: every {}-{} song(s), {:.1}m cooldown ({} projected in queue)",
+                state.sweeper_pool_diag.summary_text,
+                state.settings.sweeper_min_songs,
+                state.settings.sweeper_max_songs,
+                state.settings.sweeper_min_cooldown_minutes,
+                projected_swp_count,
+            ))
+            .size(11.5)
+            .color(if state.sweeper_pool_diag.eligible.is_empty() { WARNING_AMBER } else { LIVE_GREEN_GLOW }),
         );
     });
 
@@ -286,7 +331,17 @@ fn render_audio_transitions(ui: &mut Ui, state: &mut StudioState) {
                         );
                     }
                 });
-            if ui.button("↻ Refresh Devices").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Refresh,
+                "Refresh Devices",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                ACCENT_CYAN,
+            )
+            .clicked()
+            {
                 state.output_devices = crate::engine::AudioPlaybackEngine::get_output_devices();
             }
         });
@@ -353,10 +408,31 @@ fn render_streaming(ui: &mut Ui, state: &mut StudioState) {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("🔌 Test TCP Connection").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Bolt,
+                "Test TCP Connection",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                ACCENT_CYAN,
+            )
+            .clicked()
+            {
                 state.test_stream_connection_async();
             }
-            if ui.button(if state.engine.streaming.is_connected() { "⏹ Disconnect" } else { "📡 Go ON AIR" }).clicked() {
+            let connected = state.engine.streaming.is_connected();
+            if icon_text_button(
+                ui,
+                if connected { IconKind::Stop } else { IconKind::Broadcast },
+                if connected { "Disconnect" } else { "Go ON AIR" },
+                if connected { DANGER_RED_SOFT } else { LIVE_GREEN_SOFT },
+                if connected { DANGER_RED } else { LIVE_GREEN },
+                Color32::WHITE,
+                if connected { DANGER_RED } else { LIVE_GREEN_GLOW },
+            )
+            .clicked()
+            {
                 state.save_settings();
                 state.toggle_stream();
             }
@@ -386,14 +462,33 @@ fn render_updates(ui: &mut Ui, state: &mut StudioState) {
         ui.checkbox(&mut state.settings.auto_check_for_updates_on_startup, "Check for Updates Automatically on Startup");
 
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!state.update_busy, egui::Button::new("🔍 Check GitHub Releases"))
+            ui.add_enabled_ui(!state.update_busy, |ui| {
+                if icon_text_button(
+                    ui,
+                    IconKind::Search,
+                    "Check GitHub Releases",
+                    PRIMARY,
+                    PRIMARY_GLOW,
+                    Color32::WHITE,
+                    Color32::WHITE,
+                )
                 .clicked()
+                {
+                    state.save_settings();
+                    state.check_for_updates_async();
+                }
+            });
+            if icon_text_button(
+                ui,
+                IconKind::Refresh,
+                "Check Local Git Repo",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                ACCENT_CYAN,
+            )
+            .clicked()
             {
-                state.save_settings();
-                state.check_for_updates_async();
-            }
-            if ui.button("🔄 Check Local Git Repo").clicked() {
                 state.check_local_git_async();
             }
         });
@@ -412,27 +507,59 @@ fn render_updates(ui: &mut Ui, state: &mut StudioState) {
                         ui.label(RichText::new(&upd.release_notes).size(11.0).color(TEXT_SECONDARY));
                     }
                     ui.horizontal(|ui| {
-                        #[cfg(windows)]
-                        {
-                            if let Some(msi) = upd.msi_asset {
-                                if ui.add_enabled(!state.update_busy, egui::Button::new("⬇ Install Windows MSI")).clicked() {
-                                    state.download_and_install_update_async(msi);
+                        ui.add_enabled_ui(!state.update_busy, |ui| {
+                            #[cfg(windows)]
+                            {
+                                if let Some(msi) = upd.msi_asset {
+                                    if icon_text_button(
+                                        ui,
+                                        IconKind::Download,
+                                        "Install Windows MSI",
+                                        PRIMARY,
+                                        PRIMARY_GLOW,
+                                        Color32::WHITE,
+                                        Color32::WHITE,
+                                    )
+                                    .clicked()
+                                    {
+                                        state.download_and_install_update_async(msi);
+                                    }
+                                }
+                                if let Some(zip) = upd.portable_zip_asset {
+                                    if icon_text_button(
+                                        ui,
+                                        IconKind::Download,
+                                        "Update Portable ZIP",
+                                        BG_CARD,
+                                        BORDER_MEDIUM,
+                                        TEXT_PRIMARY,
+                                        PRIMARY_GLOW,
+                                    )
+                                    .clicked()
+                                    {
+                                        state.download_and_install_update_async(zip);
+                                    }
                                 }
                             }
-                            if let Some(zip) = upd.portable_zip_asset {
-                                if ui.add_enabled(!state.update_busy, egui::Button::new("⬇ Update Portable ZIP")).clicked() {
-                                    state.download_and_install_update_async(zip);
+                            #[cfg(not(windows))]
+                            {
+                                if let Some(deb) = upd.deb_asset {
+                                    if icon_text_button(
+                                        ui,
+                                        IconKind::Download,
+                                        "Install Debian .deb",
+                                        PRIMARY,
+                                        PRIMARY_GLOW,
+                                        Color32::WHITE,
+                                        Color32::WHITE,
+                                    )
+                                    .clicked()
+                                    {
+                                        state.download_and_install_update_async(deb);
+                                    }
                                 }
                             }
-                        }
-                        #[cfg(not(windows))]
-                        {
-                            if let Some(deb) = upd.deb_asset {
-                                if ui.add_enabled(!state.update_busy, egui::Button::new("⬇ Install Debian .deb")).clicked() {
-                                    state.download_and_install_update_async(deb);
-                                }
-                            }
-                        }
+                        });
                     });
                 });
             }
@@ -449,17 +576,47 @@ fn render_diagnostics(ui: &mut Ui, state: &mut StudioState) {
         ui.label(format!("Settings File: {}", state.settings_service.settings_path().display()));
 
         ui.horizontal(|ui| {
-            if ui.button("✔ Verify SQLite Integrity").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Check,
+                "Verify SQLite Integrity",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                LIVE_GREEN_GLOW,
+            )
+            .clicked()
+            {
                 let (_, msg) = state.db.verify_integrity();
                 state.status_banner = msg;
             }
-            if ui.button("💾 Backup Database Now").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Save,
+                "Backup Database Now",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                PRIMARY_GLOW,
+            )
+            .clicked()
+            {
                 match state.db.create_backup(None) {
                     Ok(p) => state.status_banner = format!("Database backup saved to {}", p.display()),
                     Err(e) => state.status_banner = format!("Backup failed: {e}"),
                 }
             }
-            if ui.button("📤 Export Settings Backup").clicked() {
+            if icon_text_button(
+                ui,
+                IconKind::Export,
+                "Export Settings Backup",
+                BG_CARD,
+                BORDER_MEDIUM,
+                TEXT_PRIMARY,
+                ACCENT_CYAN,
+            )
+            .clicked()
+            {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_file_name("radioapp-settings-backup.json")
                     .save_file()

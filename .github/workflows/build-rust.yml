@@ -1,4 +1,4 @@
-name: Build RadioApp Studio 26.1214.2103 (Rust — Win11 x64 + Linux Debian)
+name: Build RadioApp Studio 26.1214.2104 (Rust — Win11 x64 + Linux Debian)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches:
       - main
     tags:
-      - 'v26.1214.2103*'
+      - 'v26.1214.2104*'
     paths:
       - 'rust/**'
       - '.github/workflows/build-rust.yml'
@@ -51,8 +51,8 @@ jobs:
           }
           $vi = (Get-Item $exe).VersionInfo
           Write-Host "PE FileVersion=$($vi.FileVersion) ProductVersion=$($vi.ProductVersion) ProductName=$($vi.ProductName)"
-          if ([string]::IsNullOrWhiteSpace($vi.FileVersion) -or -not $vi.FileVersion.StartsWith('26.1214.2103')) {
-            throw "Expected PE FileVersion starting with 26.1214.2103, got '$($vi.FileVersion)'"
+          if ([string]::IsNullOrWhiteSpace($vi.FileVersion) -or -not $vi.FileVersion.StartsWith('26.1214.2104')) {
+            throw "Expected PE FileVersion starting with 26.1214.2104, got '$($vi.FileVersion)'"
           }
 
       - name: Build Windows 11 MSI
@@ -62,14 +62,14 @@ jobs:
           dotnet wix build Product.wxs `
             -arch x64 `
             -bindpath . `
-            -o ../../../RadioApp-26.1214.2103-Win64-Setup.msi
+            -o ../../../RadioApp-26.1214.2104-Win64-Setup.msi
 
       - name: Verify MSI Extracts Versioned RadioApp.exe
         shell: pwsh
         run: |
           $verifyDir = Join-Path $PWD 'msi-verify'
           if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
-          $msiPath = (Resolve-Path 'RadioApp-26.1214.2103-Win64-Setup.msi').Path
+          $msiPath = (Resolve-Path 'RadioApp-26.1214.2104-Win64-Setup.msi').Path
           $proc = Start-Process msiexec.exe -ArgumentList @('/a', "`"$msiPath`"", '/qn', "TARGETDIR=`"$verifyDir`"") -Wait -PassThru
           if ($proc.ExitCode -ne 0) {
             throw "msiexec /a failed with exit code $($proc.ExitCode)"
@@ -80,8 +80,8 @@ jobs:
           }
           $vi = $extracted.VersionInfo
           Write-Host "Extracted MSI RadioApp.exe: $($extracted.FullName) ($($extracted.Length) bytes, FileVersion=$($vi.FileVersion))"
-          if (-not $vi.FileVersion.StartsWith('26.1214.2103')) {
-            throw "Extracted RadioApp.exe missing FileVersion 26.1214.2103 (got '$($vi.FileVersion)')"
+          if (-not $vi.FileVersion.StartsWith('26.1214.2104')) {
+            throw "Extracted RadioApp.exe missing FileVersion 26.1214.2104 (got '$($vi.FileVersion)')"
           }
           Remove-Item $verifyDir -Recurse -Force
 
@@ -92,16 +92,16 @@ jobs:
           Copy-Item 'rust/target/release/radioapp-studio.exe' 'rust/portable-win64/RadioApp.exe' -Force
           Compress-Archive `
             -Path 'rust/portable-win64/*' `
-            -DestinationPath 'RadioApp-26.1214.2103-Win64-Portable.zip' `
+            -DestinationPath 'RadioApp-26.1214.2104-Win64-Portable.zip' `
             -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RadioApp-26.1214.2103-Win64
+          name: RadioApp-26.1214.2104-Win64
           path: |
-            RadioApp-26.1214.2103-Win64-Setup.msi
-            RadioApp-26.1214.2103-Win64-Portable.zip
+            RadioApp-26.1214.2104-Win64-Setup.msi
+            RadioApp-26.1214.2104-Win64-Portable.zip
           if-no-files-found: error
 
   build-debian:
@@ -135,26 +135,26 @@ jobs:
       - name: Build Debian .deb Package
         run: |
           chmod +x rust/packaging/debian/build-deb.sh
-          ./rust/packaging/debian/build-deb.sh radioapp-studio_26.1214.2103_amd64.deb
+          ./rust/packaging/debian/build-deb.sh radioapp-studio_26.1214.2104_amd64.deb
 
       - name: Package Portable Linux .tar.gz
         run: |
-          tar -czf radioapp-studio-26.1214.2103-linux-amd64.tar.gz \
+          tar -czf radioapp-studio-26.1214.2104-linux-amd64.tar.gz \
             -C rust/target/release radioapp-studio
 
       - name: Upload Debian Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RadioApp-26.1214.2103-Linux-Debian
+          name: RadioApp-26.1214.2104-Linux-Debian
           path: |
-            radioapp-studio_26.1214.2103_amd64.deb
-            radioapp-studio-26.1214.2103-linux-amd64.tar.gz
+            radioapp-studio_26.1214.2104_amd64.deb
+            radioapp-studio-26.1214.2104-linux-amd64.tar.gz
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release (Win11 + Debian)
     needs: [build-windows, build-debian]
-    if: startsWith(github.ref, 'refs/tags/v26.1214.2103')
+    if: startsWith(github.ref, 'refs/tags/v26.1214.2104')
     runs-on: ubuntu-latest
 
     steps:
@@ -167,7 +167,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: RadioApp Studio 26.1214.2103 (Rust — Windows 11 x64 + Linux Debian)
+          name: RadioApp Studio 26.1214.2104 (Rust — Windows 11 x64 + Linux Debian)
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           files: |

@@ -1,5 +1,5 @@
 use chrono::{Local, Weekday};
-use egui::{Margin, RichText, Ui};
+use egui::{Color32, Margin, RichText, Ui, vec2};
 use radioapp_core::models::{
     RotationBlock, RotationDayMask, RotationSourceKind, ScheduleEventType, ScheduleItem,
     ScheduleRepeatMode,
@@ -8,7 +8,7 @@ use radioapp_core::services::RotationService;
 
 use crate::state::StudioState;
 use crate::theme::*;
-use crate::widgets::rotation_timeline_widget;
+use crate::widgets::{icon_button, icon_text_button, rotation_timeline_widget, IconKind};
 
 pub fn render_schedule_view(ui: &mut Ui, state: &mut StudioState) {
     egui::CentralPanel::default()
@@ -32,10 +32,30 @@ fn render_rotation_manager(ui: &mut Ui, state: &mut StudioState) {
                     .color(PRIMARY_GLOW),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("💾 Save Rotation").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Save,
+                    "Save Rotation",
+                    PRIMARY,
+                    PRIMARY_GLOW,
+                    Color32::WHITE,
+                    Color32::WHITE,
+                )
+                .clicked()
+                {
                     state.save_settings();
                 }
-                if ui.button("+ Add Block").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Plus,
+                    "Add Block",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    PRIMARY_GLOW,
+                )
+                .clicked()
+                {
                     let blk = RotationBlock::default();
                     let id = blk.id.clone();
                     state.settings.rotation_blocks.push(blk);
@@ -129,11 +149,22 @@ fn render_rotation_manager(ui: &mut Ui, state: &mut StudioState) {
                 );
                 cols[0].horizontal(|ui| {
                     let dot_col = parse_hex_color(&blk.color_hex, PRIMARY);
-                    ui.colored_label(dot_col, "●");
+                    let (dot_r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_r.center(), 4.5, dot_col);
                     if ui.selectable_label(selected, row_text).clicked() {
                         state.selected_rotation_block_id = Some(blk.id.clone());
                     }
-                    if ui.small_button("✕").clicked() {
+                    if icon_button(
+                        ui,
+                        IconKind::Close,
+                        vec2(22.0, 20.0),
+                        "Delete rotation block",
+                        BG_CARD,
+                        DANGER_RED_SOFT,
+                        TEXT_MUTED,
+                    )
+                    .clicked()
+                    {
                         delete_idx = Some(idx);
                     }
                 });
@@ -256,7 +287,17 @@ fn render_scheduled_events(ui: &mut Ui, state: &mut StudioState) {
                     .color(PRIMARY_GLOW),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("+ Add Scheduled Event").clicked() {
+                if icon_text_button(
+                    ui,
+                    IconKind::Plus,
+                    "Add Scheduled Event",
+                    BG_CARD,
+                    BORDER_MEDIUM,
+                    TEXT_PRIMARY,
+                    PRIMARY_GLOW,
+                )
+                .clicked()
+                {
                     let mut ev = ScheduleItem {
                         title: "New Broadcast Event".into(),
                         scheduled_at: Local::now().naive_local(),
@@ -279,9 +320,12 @@ fn render_scheduled_events(ui: &mut Ui, state: &mut StudioState) {
         for ev in &state.schedules {
             let sel = state.selected_schedule_id == Some(ev.id);
             ui.horizontal(|ui| {
-                let status = if ev.enabled { "●" } else { "○" };
-                let col = if ev.enabled { LIVE_GREEN_GLOW } else { TEXT_MUTED };
-                ui.colored_label(col, status);
+                let (dot_r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+                if ev.enabled {
+                    ui.painter().circle_filled(dot_r.center(), 4.5, LIVE_GREEN_GLOW);
+                } else {
+                    ui.painter().circle_stroke(dot_r.center(), 4.0, egui::Stroke::new(1.2_f32, TEXT_MUTED));
+                }
                 let txt = format!(
                     "{}  |  {:?}  |  {} ({:?})  |  {}",
                     ev.title,
@@ -293,7 +337,17 @@ fn render_scheduled_events(ui: &mut Ui, state: &mut StudioState) {
                 if ui.selectable_label(sel, txt).clicked() {
                     state.selected_schedule_id = Some(ev.id);
                 }
-                if ui.small_button("✕").clicked() {
+                if icon_button(
+                    ui,
+                    IconKind::Close,
+                    vec2(22.0, 20.0),
+                    "Delete scheduled event",
+                    BG_CARD,
+                    DANGER_RED_SOFT,
+                    TEXT_MUTED,
+                )
+                .clicked()
+                {
                     delete_id = Some(ev.id);
                 }
             });
@@ -344,12 +398,32 @@ fn render_scheduled_events(ui: &mut Ui, state: &mut StudioState) {
                     ui.horizontal(|ui| {
                         ui.label("Audio File:");
                         ui.text_edit_singleline(&mut ev.file_path);
-                        if ui.button("Browse...").clicked() {
+                        if icon_text_button(
+                            ui,
+                            IconKind::Folder,
+                            "Browse...",
+                            BG_CARD,
+                            BORDER_MEDIUM,
+                            TEXT_PRIMARY,
+                            WARNING_AMBER,
+                        )
+                        .clicked()
+                        {
                             if let Some(p) = rfd::FileDialog::new().pick_file() {
                                 ev.file_path = p.display().to_string();
                             }
                         }
-                        if ui.button("💾 Save Event").clicked() {
+                        if icon_text_button(
+                            ui,
+                            IconKind::Save,
+                            "Save Event",
+                            PRIMARY,
+                            PRIMARY_GLOW,
+                            Color32::WHITE,
+                            Color32::WHITE,
+                        )
+                        .clicked()
+                        {
                             save = true;
                         }
                     });

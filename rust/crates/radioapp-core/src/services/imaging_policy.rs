@@ -6,6 +6,13 @@ use crate::models::{
     StationIdEnforcementMode, SweeperPlaybackMode,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedSweeperSlot {
+    pub insert_before_index: usize,
+    pub sweeper_pool_index: usize,
+    pub is_overlay: bool,
+}
+
 pub struct ImagingPolicyService;
 
 impl ImagingPolicyService {
@@ -178,7 +185,9 @@ impl ImagingPolicyService {
         if !settings.sweepers_enabled {
             return false;
         }
-        if songs_since_last_sweeper < target_song_interval.max(1) {
+        let max_songs = settings.sweeper_max_songs.max(1);
+        let effective_target = target_song_interval.clamp(1, max_songs);
+        if songs_since_last_sweeper < effective_target {
             return false;
         }
         if settings.sweeper_min_cooldown_minutes > 0.0 {
@@ -201,6 +210,109 @@ impl ImagingPolicyService {
             }
         }
         true
+    }
+
+    /// Walks the entire upcoming playout queue and plans every projected sweeper slot across
+    /// the hour set, strictly enforcing `sweeper_min_songs..=sweeper_max_songs`,
+    /// `sweeper_min_cooldown_minutes`, `sweeper_avoid_adjacent_imaging`, and non-repeating
+    /// rotation across the eligible sweeper pool.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_projected_sweeper_slots(
+        base_queue: &[LibraryItem],
+        is_projected_station_id: &[bool],
+        eligible_sweepers: &[LibraryItem],
+        now_local: NaiveDateTime,
+        current_remaining: Duration,
+        current_item: Option<&LibraryItem>,
+        songs_since_last_sweeper: i32,
+        initial_target_interval: i32,
+        last_sweeper_played_local: Option<NaiveDateTime>,
+        pool_start_cursor: usize,
+        settings: &AppSettings,
+    ) -> Vec<ProjectedSweeperSlot> {
+        if !settings.sweepers_enabled || eligible_sweepers.is_empty() || base_queue.is_empty() {
+            return Vec::new();
+        }
+
+        let max_songs = settings.sweeper_max_songs.max(1);
+        let min_songs = settings.sweeper_min_songs.clamp(1, max_songs);
+        let mut target_interval = initial_target_interval.clamp(min_songs, max_songs);
+
+        let mut cursor = now_local + ChronoDuration::milliseconds(current_remaining.as_millis() as i64);
+        let mut songs_since = songs_since_last_sweeper.max(0);
+        let mut last_swp = last_sweeper_played_local;
+        let mut prev_is_imaging = Self::is_imaging_or_commercial(current_item, settings);
+        let mut pool_cursor = pool_start_cursor % eligible_sweepers.len();
+        let mut slot_counter = 0usize;
+        let mut slots = Vec::new();
+
+        for (idx, item) in base_queue.iter().enumerate() {
+            let item_is_id = is_projected_station_id.get(idx).copied().unwrap_or(false)
+                || Self::resolve_effective_category(item, Some(settings))
+                    .eq_ignore_ascii_case("StationId");
+            let item_is_imaging = item_is_id || Self::is_imaging_or_commercial(Some(item), settings);
+
+            let songs_ok = songs_since >= target_interval;
+            let cooldown_ok = if settings.sweeper_min_cooldown_minutes <= 0.0 {
+                true
+            } else if let Some(last) = last_swp {
+                (cursor - last).num_milliseconds() as f64 / 60_000.0
+                    >= settings.sweeper_min_cooldown_minutes
+            } else {
+                true
+            };
+            let adjacent_ok =
+                !settings.sweeper_avoid_adjacent_imaging || (!prev_is_imaging && !item_is_imaging);
+
+            if songs_ok && cooldown_ok && adjacent_ok {
+                let swp_idx = pool_cursor % eligible_sweepers.len();
+                pool_cursor = (pool_cursor + 1) % eligible_sweepers.len();
+                let swp = &eligible_sweepers[swp_idx];
+                let is_ovl = Self::should_play_sweeper_as_overlay(swp, Some(item), settings);
+
+                slots.push(ProjectedSweeperSlot {
+                    insert_before_index: idx,
+                    sweeper_pool_index: swp_idx,
+                    is_overlay: is_ovl,
+                });
+
+                if !is_ovl && swp.duration_ms > 0 {
+                    cursor += ChronoDuration::milliseconds(swp.duration_ms as i64);
+                }
+                last_swp = Some(cursor);
+                songs_since = 0;
+                prev_is_imaging = true;
+                slot_counter += 1;
+                target_interval = if max_songs > min_songs {
+                    min_songs + ((slot_counter as i32) % (max_songs - min_songs + 1))
+                } else {
+                    min_songs
+                };
+            }
+
+            let dur_ms = if item.duration_ms > 0 {
+                item.duration_ms as i64
+            } else {
+                180_000
+            };
+            cursor += ChronoDuration::milliseconds(dur_ms);
+
+            if item_is_imaging {
+                prev_is_imaging = true;
+                let cat = Self::resolve_effective_category(item, Some(settings));
+                if cat.eq_ignore_ascii_case("Sweeper") {
+                    songs_since = 0;
+                    last_swp = Some(cursor);
+                } else if item_is_id {
+                    songs_since = 0;
+                }
+            } else if crate::services::RotationService::is_music_candidate(item, Some(settings)) {
+                songs_since += 1;
+                prev_is_imaging = false;
+            }
+        }
+
+        slots
     }
 
     pub fn should_play_sweeper_as_overlay(

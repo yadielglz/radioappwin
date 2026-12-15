@@ -1,10 +1,11 @@
 use chrono::Local;
-use egui::{Color32, CornerRadius, Margin, RichText, Stroke, Ui};
+use egui::{Color32, Margin, RichText, Stroke, Ui, vec2};
 use radioapp_core::models::AppVersionInfo;
 use radioapp_core::services::RotationService;
 
 use crate::state::{SettingsSubTab, StudioState, WorkspaceTab};
 use crate::theme::*;
+use crate::widgets::{draw_icon, icon_text_button, IconKind};
 
 pub fn render_top_bar(ui: &mut Ui, state: &mut StudioState) {
     egui::Frame::new()
@@ -16,6 +17,8 @@ pub fn render_top_bar(ui: &mut Ui, state: &mut StudioState) {
                 // Left Brand + Version + Cloud Clock badge + Live Wall Clock & TOH Countdown
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
+                        let (logo_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        draw_icon(ui.painter(), logo_rect, IconKind::Broadcast, PRIMARY_GLOW);
                         ui.label(
                             RichText::new("RADIOAPP STUDIO")
                                 .size(15.5)
@@ -69,54 +72,43 @@ pub fn render_top_bar(ui: &mut Ui, state: &mut StudioState) {
 
                 ui.add_space(16.0);
 
-                // Center Workspace Navigation Tabs
-                for (tab, label) in [
-                    (WorkspaceTab::Console, "1. Console"),
-                    (WorkspaceTab::Library, "2. Library & Playsets"),
-                    (WorkspaceTab::Schedule, "3. Rotation & Schedule"),
-                    (WorkspaceTab::Settings, "4. Settings"),
+                // Center Workspace Navigation Tabs with crisp vector icons
+                for (tab, icon, label) in [
+                    (WorkspaceTab::Console, IconKind::Broadcast, "Console"),
+                    (WorkspaceTab::Library, IconKind::Library, "Library & Playsets"),
+                    (WorkspaceTab::Schedule, IconKind::Calendar, "Rotation & Schedule"),
+                    (WorkspaceTab::Settings, IconKind::Gear, "Settings"),
                 ] {
                     let selected = state.active_tab == tab;
-                    let btn = egui::Button::new(
-                        RichText::new(label)
-                            .size(12.5)
-                            .strong()
-                            .color(if selected { Color32::WHITE } else { TEXT_SECONDARY }),
-                    )
-                    .fill(if selected { PRIMARY } else { BG_CARD })
-                    .stroke(Stroke::new(
-                        1.0_f32,
+                    if icon_text_button(
+                        ui,
+                        icon,
+                        label,
+                        if selected { PRIMARY } else { BG_CARD },
                         if selected { PRIMARY_GLOW } else { BORDER_MEDIUM },
-                    ))
-                    .corner_radius(CornerRadius::same(6));
-                    if ui.add(btn).clicked() {
+                        if selected { Color32::WHITE } else { TEXT_SECONDARY },
+                        if selected { Color32::WHITE } else { PRIMARY_GLOW },
+                    )
+                    .clicked()
+                    {
                         state.active_tab = tab;
                     }
                 }
 
-                // Right Controls: Update pill, Auto-DJ, AutoMix, ON AIR Stream button
+                // Right Controls: Update pill, Auto-DJ, Gapless, ON AIR Stream button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let is_live = state.engine.streaming.is_connected();
-                    let stream_btn = egui::Button::new(
-                        RichText::new(format!(
-                            "{}  {}",
-                            if is_live { "●" } else { "○" },
-                            state.stream_status_text
-                        ))
-                        .size(12.0)
-                        .strong()
-                        .color(Color32::WHITE),
-                    )
-                    .fill(if is_live { LIVE_GREEN_SOFT } else { BG_CARD })
-                    .stroke(Stroke::new(
-                        1.2_f32,
+                    if icon_text_button(
+                        ui,
+                        IconKind::Broadcast,
+                        &state.stream_status_text,
+                        if is_live { LIVE_GREEN_SOFT } else { BG_CARD },
                         if is_live { LIVE_GREEN } else { BORDER_MEDIUM },
-                    ))
-                    .corner_radius(CornerRadius::same(6));
-                    if ui
-                        .add(stream_btn)
-                        .on_hover_text("Click to Connect or Disconnect Live Broadcast Stream")
-                        .clicked()
+                        Color32::WHITE,
+                        if is_live { LIVE_GREEN_GLOW } else { DANGER_RED },
+                    )
+                    .on_hover_text("Click to Connect or Disconnect Live Broadcast Stream")
+                    .clicked()
                     {
                         state.toggle_stream();
                     }
@@ -141,12 +133,17 @@ pub fn render_top_bar(ui: &mut Ui, state: &mut StudioState) {
                         .map(|u| u.update_available)
                         .unwrap_or(false)
                     {
-                        let upd_btn = egui::Button::new(
-                            RichText::new("Update Ready").size(11.5).strong().color(Color32::WHITE),
+                        if icon_text_button(
+                            ui,
+                            IconKind::Download,
+                            "Update Ready",
+                            PRIMARY,
+                            PRIMARY_GLOW,
+                            Color32::WHITE,
+                            Color32::WHITE,
                         )
-                        .fill(PRIMARY)
-                        .stroke(Stroke::new(1.0_f32, PRIMARY_GLOW));
-                        if ui.add(upd_btn).clicked() {
+                        .clicked()
+                        {
                             state.active_tab = WorkspaceTab::Settings;
                             state.settings_sub_tab = SettingsSubTab::Updates;
                         }
@@ -155,3 +152,4 @@ pub fn render_top_bar(ui: &mut Ui, state: &mut StudioState) {
             });
         });
 }
+
