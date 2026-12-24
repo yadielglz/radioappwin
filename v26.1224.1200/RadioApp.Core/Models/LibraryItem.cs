@@ -380,6 +380,10 @@ public class LibraryItem : INotifyPropertyChanged
 	[NotMapped]
 	public string DateAddedText => DateAdded.ToLocalTime().ToString("g");
 
+	/// <summary>Auto-DJ leaves this file alone until then, because it failed to load. Not stored.</summary>
+	[NotMapped]
+	public DateTime RetryAfterUtc { get; set; }
+
 	[NotMapped]
 	public string FileStatus => FileExistsCached ? "Available" : "Missing";
 

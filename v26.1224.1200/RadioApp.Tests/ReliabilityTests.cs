@@ -381,6 +381,37 @@ public sealed class ReliabilityTests : IDisposable
 
 	// ---- unattended running ----
 
+	private static List<LibraryItem> Songs(int count) => Enumerable.Range(1, count)
+		.Select(i => new LibraryItem { Id = i, Title = $"Song {i}", Artist = $"Artist {i}", Category = "Music", FileExistsCached = true, Duration = TimeSpan.FromMinutes(3) })
+		.ToList();
+
+	[Theory]
+	[InlineData(2)]
+	[InlineData(5)]
+	[InlineData(20)]
+	public void AutoDj_NeverQueuesTheSameSongBackToBack_WhenTheQueueIsDeeperThanTheRotation(int songs)
+	{
+		var rotation = new RotationService();
+		List<LibraryItem> library = Songs(songs);
+		var queue = new List<LibraryItem>();
+		for (int i = 0; i < 60; i++) queue.Add(rotation.PickNextTrack(library, new AppSettings(), currentlyQueued: queue)!);
+		for (int i = 1; i < queue.Count; i++) Assert.NotEqual(queue[i - 1].Id, queue[i].Id);
+		Assert.Equal(songs, queue.Select(q => q.Id).Distinct().Count());
+	}
+
+	[Fact]
+	public void AutoDj_RestsAFileThatWouldNotLoad_ButStillTriesWhenNothingElseIsLeft()
+	{
+		var rotation = new RotationService();
+		List<LibraryItem> library = Songs(4);
+		library[0].RetryAfterUtc = DateTime.UtcNow.AddMinutes(10);
+		var queue = new List<LibraryItem>();
+		for (int i = 0; i < 20; i++) queue.Add(rotation.PickNextTrack(library, new AppSettings(), currentlyQueued: queue)!);
+		Assert.DoesNotContain(queue, q => q.Id == 1);
+		foreach (LibraryItem s in library) s.RetryAfterUtc = DateTime.UtcNow.AddMinutes(10);
+		Assert.NotNull(rotation.PickNextTrack(library, new AppSettings()));
+	}
+
 	[Fact]
 	public void MediaReachability_GivesUpOnADeadDrive_AndDoesNotAskAgainStraightAway()
 	{

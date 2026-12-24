@@ -239,6 +239,7 @@ public sealed class AudioPlaybackService : IDisposable
 			}
 
 			ManagedTrackStream stream = CreateManagedTrackStream(item);
+			item.RetryAfterUtc = default;
 			EnsureMasterOutputInitialized();
 
 			if (smoothCrossfadeIfPlaying && _state == DeckPlaybackState.Playing && _autoMix.CurrentTrack != null)
@@ -263,11 +264,15 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 		catch (Exception ex)
 		{
-			LogService.Error("Playback", $"Failed to load '{item.FilePath}'", ex);
+			item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
+			LogService.Warn("Playback", $"Failed to load '{item.FilePath}': {ex.Message}");
 			PlaybackFailed?.Invoke(ex.Message);
 			return false;
 		}
 	}
+
+	/// <summary>How long Auto-DJ avoids a file that would not load, unless nothing else is left.</summary>
+	private static readonly TimeSpan UnplayableRest = TimeSpan.FromMinutes(10);
 
 	public bool PreloadNext(LibraryItem item)
 	{
@@ -275,14 +280,17 @@ public sealed class AudioPlaybackService : IDisposable
 		{
 			if (!MediaReachability.Shared.IsReachable(item.FilePath))
 			{
+				item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
 				return false;
 			}
 			ManagedTrackStream nextStream = CreateManagedTrackStream(item);
+			item.RetryAfterUtc = default;
 			_autoMix.SetNext(nextStream);
 			return true;
 		}
 		catch (Exception ex)
 		{
+			item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
 			LogService.Warn("Playback", $"Could not preload '{item.Title}': {ex.Message}");
 			return false;
 		}

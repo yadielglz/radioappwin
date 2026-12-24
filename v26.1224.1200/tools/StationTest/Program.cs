@@ -72,6 +72,20 @@ public static class Program
 
 	private static void Scenarios(string exe, double soakMinutes)
 	{
+		Section("The silence detector itself");
+		string gapFile = Path.Combine(_out, "detector-check.wav");
+		using (var w = new WaveFileWriter(gapFile, new WaveFormat(44100, 16, 2)))
+		{
+			for (int i = 0; i < 44100 * 9; i++)
+			{
+				short v = i / 44100 is >= 3 and < 5 ? (short)0 : (short)(9000 * Math.Sin(i * 0.05));
+				w.WriteSample(v / 32768f);
+				w.WriteSample(v / 32768f);
+			}
+		}
+		Expect("a 2 s gap is found", Math.Abs(StreamAudit.Measure(gapFile).LongestSilenceSeconds - 2) < 0.25);
+		File.Delete(gapFile);
+
 		Section("Start with an empty library, no sound card and a fresh install");
 		Check("stream connects", 60, () => Server.SourceConnections >= 1);
 		Check("three songs air without help", 120, () => Plays().Count(IsSong) >= 3);
@@ -131,6 +145,8 @@ public static class Program
 		Expect("no damaged file is logged as played", !Plays().Skip(mark + 1).Any(p => damaged.Contains(p.File)));
 		AuditStream("stream-damaged-files.mp3", 3.0);
 
+		CheckRotation("so far", Plays());
+
 		Section("Music drive disappears for 45 seconds");
 		int library = LibraryCount();
 		Directory.Delete(_music); // removes the junction only
@@ -148,6 +164,7 @@ public static class Program
 		Check("back on air without help", 60, () => Songs() > before && Server.SourceConnections > connections);
 
 		Section("App freezes");
+		Thread.Sleep(20000); // let the restarted app settle
 		connections = Server.SourceConnections;
 		before = Songs();
 		Process frozen = App(exe);
@@ -183,6 +200,7 @@ public static class Program
 		List<Play> soakPlays = Plays().Skip(mark).ToList();
 		Expect("no restart and no stream drop", TryApp(exe)?.Id == appId && Server.SourceConnections == connections);
 		Expect($"memory stays flat ({startMemory} to {lastMemory} MB)", lastMemory < startMemory + 80);
+		CheckRotation("during the soak", soakPlays);
 		AuditResult audit = AuditStream("stream-soak.mp3", 3.0);
 		Expect($"stream has all {ran:hh\\:mm\\:ss} of audio ({audit.Length:hh\\:mm\\:ss})", Math.Abs((audit.Length - ran).TotalSeconds) < 5 + ran.TotalSeconds * 0.01);
 		Expect($"sweepers air ({soakPlays.Count(p => p.File.Contains("sweeper"))})", Plays().Any(p => p.File.Contains("sweeper")));
@@ -239,7 +257,7 @@ public static class Program
 		db.ScheduleItems.Add(new ScheduleItem
 		{
 			Title = "Announcement", EventType = ScheduleEventType.VoiceTrack, FilePath = announcement, Enabled = true,
-			ScheduledAt = DateTime.Now.AddMinutes(4), ToleranceAfterMinutes = 3
+			ScheduledAt = DateTime.Now.AddMinutes(2), ToleranceAfterMinutes = 3
 		});
 		db.SaveChanges();
 		Say($"prepared {Directory.GetFiles(_music).Length} songs in {_music}");
@@ -295,6 +313,14 @@ public static class Program
 	{
 		using RadioLibraryContext db = new RadioDbContextFactory(Path.Combine(_data, "radioapp.db")).CreateContext();
 		return db.LibraryItems.Count();
+	}
+
+	private static void CheckRotation(string when, List<Play> plays)
+	{
+		List<Play> deck = plays.Where(p => p.How == "Deck").ToList();
+		int repeats = deck.Zip(deck.Skip(1)).Count(p => p.First.File == p.Second.File);
+		int doubled = deck.Zip(deck.Skip(1)).Count(p => p.First.File.Contains("sweeper") && p.Second.File.Contains("sweeper"));
+		Expect($"no song or sweeper back to back {when} ({deck.Count} plays, {repeats} repeats, {doubled} double sweepers)", deck.Count > 0 && repeats == 0 && doubled == 0);
 	}
 
 	private static AuditResult AuditStream(string name, double maxSilence)

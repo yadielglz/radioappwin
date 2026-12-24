@@ -1326,7 +1326,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	private long _lastTickTimestamp;
 	private double _longestTickGapSeconds;
 	private int _healthTicks;
-	private StationSession _session = new StationSession(false, false);
+	private StationSession? _session;
 
 	/// <summary>
 	/// Runs one tick for however many seconds the UI thread was busy. Working off a backlog would show
@@ -1346,7 +1346,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		OnClockTick(null, EventArgs.Empty);
 
 		var session = new StationSession(_audioService.WantsPlayback, _streamConnectionDesired);
-		if (session != _session)
+		if (_startupInitialized && session != _session)
 		{
 			_session = session;
 			session.Save();
@@ -1609,7 +1609,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 		if (forceReload || _preloadedProgramItem == null || !string.Equals(_preloadedProgramItem.FilePath, next.FilePath, StringComparison.OrdinalIgnoreCase))
 		{
-			if (_audioService.PreloadNext(next))
+			bool ready = _audioService.PreloadNext(next);
+			// Drop Auto-DJ picks that will not load, so the next good song still gets its crossfade.
+			// Songs the operator queued stay visible.
+			for (int tries = 0; !ready && tries < 5 && next != null && _autoDjQueuedItems.Remove(next); tries++)
+			{
+				GetNextPlayableDeckItem(out int badIndex);
+				Queue.RemoveAt(badIndex);
+				next = GetNextPlayableDeckItem(out _);
+				ready = next != null && _audioService.PreloadNext(next);
+			}
+
+			if (ready)
 			{
 				_preloadedProgramItem = next;
 			}
@@ -1617,7 +1628,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			{
 				// Do not leave an older track armed; at the end of this one the queue steps over the bad file.
 				ClearGaplessPreload();
-				ActivityStatus = $"'{next.Title}' cannot be opened and will be skipped.";
+				if (next != null) ActivityStatus = $"'{next.Title}' cannot be opened and will be skipped.";
 			}
 		}
 		UpdateTransitionPreviewText();

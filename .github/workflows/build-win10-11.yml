@@ -82,6 +82,14 @@ jobs:
             -bindpath . `
             -o ../../RadioApp-26.1224.1200-Win64-Setup.msi
 
+      - name: Upgrade test (install v26.1125.1210, upgrade, uninstall)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v26.1125.1210 --pattern '*-Setup.msi' --dir old
+          ./v26.1224.1200/tools/upgrade-test.ps1 -OldMsi (Get-Item old/*.msi).FullName -NewMsi RadioApp-26.1224.1200-Win64-Setup.msi
+
       - name: Package Portable ZIP
         shell: pwsh
         run: |

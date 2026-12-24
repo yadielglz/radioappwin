@@ -186,7 +186,8 @@ public sealed class RotationService
 		if (candidates.Count == 0) return null;
 
 		// Prefer cached-available files without blocking the UI thread on File.Exists!
-		List<LibraryItem> available = candidates.Where(c => c.FileExistsCached).ToList();
+		DateTime now = utcNow ?? DateTime.UtcNow;
+		List<LibraryItem> available = candidates.Where(c => c.FileExistsCached && c.RetryAfterUtc <= now).ToList();
 		if (available.Count > 0) candidates = available;
 
 		var queuedIds = new HashSet<int>();
@@ -203,7 +204,6 @@ public sealed class RotationService
 			}
 		}
 
-		DateTime now = utcNow ?? DateTime.UtcNow;
 		int trackSepCount = Math.Max(1, (int)(candidates.Count * 0.75));
 		TimeSpan trackSepTime = TimeSpan.FromHours(Math.Max(0, settings.AutoDjTrackSeparationHours));
 		TimeSpan artistSepTime = TimeSpan.FromMinutes(Math.Max(0, settings.AutoDjArtistSeparationMinutes));
@@ -319,7 +319,15 @@ public sealed class RotationService
 			.Where(c => !queuedIds.Contains(c.Id))
 			.OrderBy(c => c.LastPlayedAtUtc ?? DateTime.MinValue)
 			.ThenBy(c => c.PlayCount)
-			.FirstOrDefault() ?? candidates[0];
+			.FirstOrDefault();
+		if (fallback == null)
+		{
+			// Everything is queued already: repeat the song whose last slot is furthest away.
+			var lastSlot = new Dictionary<int, int>();
+			int slot = 0;
+			foreach (LibraryItem q in currentlyQueued!) lastSlot[q.Id] = slot++;
+			fallback = candidates.MinBy(c => lastSlot[c.Id])!;
+		}
 
 		deck.Remove(fallback.Id);
 		return fallback;
