@@ -1604,13 +1604,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		return Queue[0].Item;
 	}
 
-	/// <summary>With the song between them gone, two automatic sweepers would air in a row. A new one is planned later.</summary>
+	/// <summary>
+	/// When a song leaves the queue, the automatic sweepers on either side of it would air in a row.
+	/// Keeps the first; new ones are planned later.
+	/// </summary>
 	private void DropSweeperAfterSweeper()
 	{
-		if (!IsSweeper(_currentProgramItem)) return;
-		while (Queue.Count > 0 && Queue[0].IsAutoProjectedImaging && (Queue[0].IsSweeperCue || Queue[0].IsSweeperOverlayCue))
+		foreach (int i in ImagingPolicyService.FindAdjacentAutoSweepers(
+			IsSweeper(_currentProgramItem),
+			Queue.Select(q => (q.IsSweeperCue || q.IsSweeperOverlayCue || IsSweeper(q.Item), q.IsAutoProjectedImaging)).ToList()))
 		{
-			Queue.RemoveAt(0);
+			Queue.RemoveAt(i);
 		}
 	}
 
@@ -1688,6 +1692,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			_isUpdatingQueue = true;
 			try
 			{
+				DropSweeperAfterSweeper();
 				TryInsertProjectedRadioId();
 				ProjectUpcomingSweepersIntoQueue();
 			}

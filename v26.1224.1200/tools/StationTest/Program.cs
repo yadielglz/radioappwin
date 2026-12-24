@@ -335,6 +335,10 @@ public static class Program
 	{
 		List<Play> deck = plays.Where(p => p.How == "Deck").ToList();
 		int repeats = deck.Zip(deck.Skip(1)).Count(p => p.First.File == p.Second.File);
+		foreach (var (a, b) in deck.Zip(deck.Skip(1)).Where(p => p.First.File == p.Second.File || (p.First.File.Contains("sweeper") && p.Second.File.Contains("sweeper"))))
+		{
+			Say($"  back to back at {b.At:HH:mm:ss}: {Path.GetFileName(a.File)}, then {Path.GetFileName(b.File)}");
+		}
 		int doubled = deck.Zip(deck.Skip(1)).Count(p => p.First.File.Contains("sweeper") && p.Second.File.Contains("sweeper"));
 		Expect($"no song or sweeper back to back {when} ({deck.Count} plays, {repeats} repeats, {doubled} double sweepers)", deck.Count > 0 && repeats == 0 && doubled == 0);
 	}

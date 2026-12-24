@@ -13,6 +13,19 @@ namespace RadioApp.Services;
 /// </summary>
 public static class ImagingPolicyService
 {
+	/// <returns>Queue positions of automatic sweepers that directly follow another sweeper, last first so they can be removed in order.</returns>
+	public static List<int> FindAdjacentAutoSweepers(bool sweeperOnAir, IReadOnlyList<(bool IsSweeper, bool IsAuto)> queue)
+	{
+		var result = new List<int>();
+		bool previous = sweeperOnAir;
+		for (int i = 0; i < queue.Count; i++)
+		{
+			if (previous && queue[i].IsSweeper && queue[i].IsAuto) result.Insert(0, i);
+			else previous = queue[i].IsSweeper;
+		}
+		return result;
+	}
+
 	public static string[] ParseCategoryList(string? csv, params string[] defaults)
 	{
 		if (string.IsNullOrWhiteSpace(csv)) return defaults;

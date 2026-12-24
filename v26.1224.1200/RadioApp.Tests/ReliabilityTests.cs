@@ -400,6 +400,17 @@ public sealed class ReliabilityTests : IDisposable
 	}
 
 	[Fact]
+	public void AdjacentAutomaticSweepers_AreReducedToOne_AnywhereInTheQueue()
+	{
+		var song = (false, false);
+		var auto = (true, true);
+		var byHand = (true, false);
+		Assert.Equal(new[] { 4, 3 }, ImagingPolicyService.FindAdjacentAutoSweepers(false, new[] { song, song, auto, auto, auto, song, auto }));
+		Assert.Equal(new[] { 0 }, ImagingPolicyService.FindAdjacentAutoSweepers(true, new[] { auto, song, auto }));
+		Assert.Empty(ImagingPolicyService.FindAdjacentAutoSweepers(true, new[] { byHand, song, auto }));
+	}
+
+	[Fact]
 	public void AutoDj_RestsAFileThatWouldNotLoad_ButStillTriesWhenNothingElseIsLeft()
 	{
 		var rotation = new RotationService();
