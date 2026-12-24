@@ -579,9 +579,10 @@ public sealed class AudioPlaybackService : IDisposable
 				if (devices.Count <= 2) return; // only the two virtual entries: no sound card present
 				int resolved = AudioDeviceResolver.Resolve(_outputDeviceNumber, _outputDeviceName, devices);
 				if (_usingSubstituteDevice && !_isUsingHeadlessClock && resolved < 0) return;
-				if (SwapOutput(failoverReason: null, keepCurrentOnFailure: true))
+				// Set first, so a device that opens but will not start counts as failing again.
+				_restoredAtUtc = DateTime.UtcNow;
+				if (SwapOutput(failoverReason: null, keepCurrentOnFailure: true) && !_isUsingHeadlessClock)
 				{
-					_restoredAtUtc = DateTime.UtcNow;
 					LogService.Info("AudioOutput", $"Sound device is back: {ActiveClockStatusText}");
 				}
 			}
@@ -755,6 +756,8 @@ public sealed class AudioPlaybackService : IDisposable
 					return;
 				}
 				_state = DeckPlaybackState.Stopped;
+				_masterOutput = null; // the next Play opens the device afresh
+				RetireOutput(sender as IWavePlayer);
 			}
 			LogService.Error("AudioOutput", $"Audio output stopped: {reason}. Automatic fallback is turned off.");
 			DispatchUi(() => PlaybackFailed?.Invoke(reason));
