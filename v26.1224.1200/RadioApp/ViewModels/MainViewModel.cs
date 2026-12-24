@@ -183,8 +183,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	private DateTime _lastTopOfHourSyncHandled = DateTime.MinValue;
 	private DateTime _lastAutoDjHour;
 	private string _lastActiveRotationKey = string.Empty;
-	private TimeSpan _lastProgramPosition = TimeSpan.Zero;
-	private TimeSpan _programStallDuration = TimeSpan.Zero;
+	/// <summary>List entries at or above this number stand for a chosen device that is not connected.</summary>
+	private const int MissingDeviceBase = 1000;
+
+	private readonly DeadAirMonitor _deadAirMonitor = new DeadAirMonitor();
+	private readonly PlayLogService _playLog = new PlayLogService();
+	private readonly System.Windows.Threading.DispatcherTimer _settingsSaveTimer;
+	private LibraryItem? _pendingPlayLogItem;
+	private DateTime _nextRecoveryUtc = DateTime.MinValue;
+	private DateTime _lastBackupDate = DateTime.MinValue;
 	private bool _isUpdatingQueue;
 	private bool _startupInitialized;
 	private bool _disposed;
@@ -440,9 +447,45 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	public double GaplessSilenceThresholdDb { get => _settings.GaplessSilenceThresholdDb; set { double c = Math.Clamp(value, -66.0, -24.0); if (Math.Abs(_settings.GaplessSilenceThresholdDb - c) > 0.1) { _settings.GaplessSilenceThresholdDb = c; OnPropertyChanged(); _analysisService.ConfigureSilenceThreshold(c); SaveSettingsSafe(); } } }
 
 	// Audio Routing & DSP Settings
-	public int SelectedOutputDeviceNumber { get => _settings.OutputDeviceNumber; set { if (_settings.OutputDeviceNumber != value) { _settings.OutputDeviceNumber = value; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } } }
-	public int SelectedPflOutputDeviceNumber { get => _settings.PflOutputDeviceNumber; set { if (_settings.PflOutputDeviceNumber != value) { _settings.PflOutputDeviceNumber = value; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } } }
-	public int SelectedInputDeviceNumber { get => _settings.InputDeviceNumber; set { if (_settings.InputDeviceNumber != value) { _settings.InputDeviceNumber = value; OnPropertyChanged(); SaveSettingsSafe(); } } }
+	public int SelectedOutputDeviceNumber
+	{
+		get => _settings.OutputDeviceNumber;
+		set
+		{
+			if (_settings.OutputDeviceNumber == value) return;
+			_settings.OutputDeviceNumber = value;
+			if (value < MissingDeviceBase) _settings.OutputDeviceName = AudioDeviceResolver.NameFor(value, OutputAudioDevices);
+			OnPropertyChanged();
+			ApplyLiveAudioSettings(); SaveSettingsSafe();
+		}
+	}
+
+	public int SelectedPflOutputDeviceNumber
+	{
+		get => _settings.PflOutputDeviceNumber;
+		set
+		{
+			if (_settings.PflOutputDeviceNumber == value) return;
+			_settings.PflOutputDeviceNumber = value;
+			if (value < MissingDeviceBase) _settings.PflOutputDeviceName = AudioDeviceResolver.NameFor(value, OutputAudioDevices);
+			OnPropertyChanged();
+			ApplyLiveAudioSettings(); SaveSettingsSafe();
+		}
+	}
+
+	public int SelectedInputDeviceNumber
+	{
+		get => _settings.InputDeviceNumber;
+		set
+		{
+			if (_settings.InputDeviceNumber == value) return;
+			_settings.InputDeviceNumber = value;
+			if (value < MissingDeviceBase) _settings.InputDeviceName = AudioDeviceResolver.NameFor(value, InputAudioDevices);
+			OnPropertyChanged();
+			SaveSettingsSafe();
+		}
+	}
+
 	public bool AudioNormalizationEnabled { get => _settings.AudioNormalizationEnabled; set { if (_settings.AudioNormalizationEnabled != value) { _settings.AudioNormalizationEnabled = value; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } } }
 	public double NormalizationTargetDb { get => _settings.NormalizationTargetDb; set { double c = Math.Clamp(value, -24.0, -6.0); if (Math.Abs(_settings.NormalizationTargetDb - c) > 0.1) { _settings.NormalizationTargetDb = c; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } } }
 	public double NormalizationMaxGainDb { get => _settings.NormalizationMaxGainDb; set { double c = Math.Clamp(value, 0.0, 24.0); if (Math.Abs(_settings.NormalizationMaxGainDb - c) > 0.1) { _settings.NormalizationMaxGainDb = c; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } } }
@@ -527,6 +570,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	public double SilenceWatchdogThresholdDb { get => _settings.SilenceWatchdogThresholdDb; set { double c = Math.Clamp(value, -72.0, -24.0); _settings.SilenceWatchdogThresholdDb = c; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } }
 	public int? EmergencyFallbackPlaysetId { get => _settings.EmergencyFallbackPlaysetId; set { _settings.EmergencyFallbackPlaysetId = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 
+	public bool PlayLogEnabled { get => _settings.PlayLogEnabled; set { _settings.PlayLogEnabled = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public bool NowPlayingFileExportEnabled { get => _settings.NowPlayingFileExportEnabled; set { _settings.NowPlayingFileExportEnabled = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public string NowPlayingFilePath { get => _settings.NowPlayingFilePath; set { _settings.NowPlayingFilePath = value ?? string.Empty; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public string NowPlayingFormat { get => _settings.NowPlayingFormat; set { _settings.NowPlayingFormat = string.IsNullOrWhiteSpace(value) ? "{artist} - {title}" : value; OnPropertyChanged(); SaveSettingsSafe(); } }
@@ -590,6 +634,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	public ICommand RefreshAudioDevicesCommand { get; }
 
 	public ICommand BackupDatabaseCommand { get; }
+	public ICommand OpenPlayLogsCommand { get; }
 	public ICommand VerifyDatabaseCommand { get; }
 	public ICommand OpenLogsFolderCommand { get; }
 	public ICommand ExportSettingsCommand { get; }
@@ -602,6 +647,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	{
 		LogService.PruneOldLogs();
 		LogService.Info("App", $"Starting RadioApp Studio v{AppVersionInfo.Version}");
+
+		string? databaseNotice = null;
+		try
+		{
+			databaseNotice = DatabaseGuard.EnsureHealthy(RadioLibraryContext.GetDefaultDatabasePath(), DatabaseBackupFolder);
+		}
+		catch (Exception ex)
+		{
+			LogService.Error("Database", "Startup health check could not finish", ex);
+		}
+		_settingsSaveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+		_settingsSaveTimer.Tick += (_, _) => SaveSettingsNow();
 
 		_dbFactory = new RadioDbContextFactory();
 		_settingsService = new AppSettingsService();
@@ -651,7 +708,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		SwitchToHeadlessClockNowCommand = new RelayCommand(() =>
 		{
 			SelectedOutputDeviceNumber = AppVersionInfo.HeadlessCloudClockDeviceNumber;
-			_audioService.ForceHeadlessFailover("Manual Cloud Clock mode");
 			ActivityStatus = "Switched to Headless Cloud Broadcast Clock (24/7 RDP-Safe).";
 		});
 
@@ -748,6 +804,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		RefreshAudioDevicesCommand = new RelayCommand(RefreshAudioDevices);
 
 		BackupDatabaseCommand = new RelayCommand(BackupDatabase);
+		OpenPlayLogsCommand = new RelayCommand(() => OpenFolder(_playLog.Folder));
 		VerifyDatabaseCommand = new RelayCommand(VerifyDatabase);
 		OpenLogsFolderCommand = new RelayCommand(OpenLogsFolder);
 		ExportSettingsCommand = new RelayCommand(ExportSettingsBackup);
@@ -767,8 +824,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		ProgramPlayer.ManualFileLoaded += item =>
 		{
 			_currentProgramItem = item;
+			_preloadedProgramItem = null;
 			ExportNowPlaying(item);
+			LogPlay(item);
 			RefreshGaplessPreload();
+		};
+		ProgramPlayer.Notice += msg => ActivityStatus = msg;
+		ProgramPlayer.PlayRequestedWithoutTrack += () =>
+		{
+			if (Queue.Count > 0) PlayNextFromQueue();
+			else LoadRandomToProgram(play: true);
 		};
 		_audioService.ProgramOutputAvailable += _streamingService.EnqueueProgramOutput;
 		_audioService.PlaybackUpdated += OnPlaybackUpdated;
@@ -777,14 +842,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		{
 			ActiveAudioClockText = statusText;
 			IsHeadlessClockActive = isHeadless;
-			if (isHeadless)
-			{
-				ActivityStatus = $"Audio clock failover active: {statusText}";
-			}
+			ActivityStatus = $"Audio output: {statusText}";
 		};
 		_audioService.TrackEnded += OnTrackEnded;
 		_audioService.PreloadedTrackStarted += OnPreloadedTrackStarted;
 		_audioService.PlaybackFailed += msg => ActivityStatus = "Playback error: " + msg;
+		_audioService.MicTalkOverLost += () =>
+		{
+			_micTalkOverActive = false;
+			OnPropertyChanged(nameof(MicTalkOverActive));
+			ActivityStatus = "Microphone disconnected. Talk-Over is off.";
+		};
 		_streamingService.StreamFailed += OnStreamFailed;
 
 		// 1-second RDP-Safe Studio Clock, Stream Health, Watchdog, Station ID Enforcement & Top-of-Hour Timer
@@ -807,17 +875,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		UpdateQueueTelemetry();
 		ActiveAudioClockText = _audioService.ActiveClockStatusText;
 		IsHeadlessClockActive = _audioService.IsUsingHeadlessClock;
+		if (databaseNotice != null) ActivityStatus = databaseNotice;
 	}
+
+	private static string DatabaseBackupFolder => Path.Combine(AppPaths.DataFolder, "backups");
 
 	public async Task InitializeAsync()
 	{
 		if (_startupInitialized) return;
 		_startupInitialized = true;
 
-		if (Library.BackgroundRefreshEnabled)
-		{
-			await Library.RunWatchedFolderRefreshAsync(reportStatus: false);
-		}
+		// Get on air first; scanning a large or slow music folder can take minutes.
 		if (AutoStartPlaybackOnStartup && !ProgramPlayer.IsPlaying)
 		{
 			EnsureAutoDjQueue();
@@ -829,6 +897,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			{
 				LoadRandomToProgram(play: true);
 			}
+			// If the music drive is not there yet at boot, the watchdog keeps trying until it is.
+			_audioService.WantsPlayback = true;
 		}
 		if (AutoConnectStreamOnStartup)
 		{
@@ -839,7 +909,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		{
 			_ = CheckForUpdatesAsync(silent: true);
 		}
+		if (Library.BackgroundRefreshEnabled)
+		{
+			await Library.RunWatchedFolderRefreshAsync(reportStatus: false);
+		}
 	}
+
+	public void ReportError(string message) => ActivityStatus = message;
 
 	public void TriggerCartPadBySlot(int slotIndex)
 	{
@@ -866,6 +942,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		if (_audioService.TriggerCartPad(pad.Config))
 		{
 			ActivityStatus = $"Fired Cart [{pad.Hotkey}] {pad.Label}";
+			LogOverlay(new LibraryItem { FilePath = pad.FilePath, Title = pad.Label, Category = "Cart" }, "Cart");
 		}
 	}
 
@@ -1009,19 +1086,29 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			Queue.RemoveAt(0);
 		}
 
-		QueueDisplayItem nextEntry = Queue[0];
-		Queue.RemoveAt(0);
-		_autoDjQueuedItems.Remove(nextEntry.Item);
+		// From here the station is meant to be on air, so the watchdog keeps trying if every attempt below fails.
+		_audioService.WantsPlayback = true;
 		ClearGaplessPreload();
 
-		if (PlayLibraryItem(nextEntry.Item, smoothCrossfadeIfPlaying: ProgramPlayer.IsPlaying))
+		// Step over tracks that will not load instead of falling silent. Bounded, because each try can
+		// wait on a slow drive; the watchdog carries on after that.
+		QueueDisplayItem? started = null;
+		int skipped = 0;
+		while (started == null && Queue.Count > 0 && skipped < 5)
 		{
-			EnsureAutoDjQueue();
-			UpdateQueueTelemetry();
-			PersistQueueSafe();
-			RefreshGaplessPreload();
-			ActivityStatus = $"Now playing: {nextEntry.Item.Title}";
+			QueueDisplayItem candidate = Queue[0];
+			Queue.RemoveAt(0);
+			_autoDjQueuedItems.Remove(candidate.Item);
+			if (PlayLibraryItem(candidate.Item, smoothCrossfadeIfPlaying: ProgramPlayer.IsPlaying)) started = candidate;
+			else skipped++;
 		}
+
+		EnsureAutoDjQueue();
+		UpdateQueueTelemetry();
+		PersistQueueSafe();
+		RefreshGaplessPreload();
+		string note = skipped > 0 ? $" ({skipped} unplayable track{(skipped == 1 ? "" : "s")} skipped)" : string.Empty;
+		ActivityStatus = started != null ? $"Now playing: {started.Item.Title}{note}" : $"Nothing in the queue could be played{note}.";
 		RelayCommand.InvalidateAll();
 	}
 
@@ -1052,8 +1139,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		}
 
 		_currentProgramItem = item;
+		// Loading replaced whatever the engine had preloaded, so it must be preloaded again.
+		_preloadedProgramItem = null;
 		Library.MarkItemPlayed(item);
 		ExportNowPlaying(item);
+		LogPlay(item);
 
 		HandleProgramTrackStarted(item);
 		UpdateQueueTelemetry();
@@ -1105,6 +1195,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	private void OnPlaybackUpdated(DeckPlaybackState state, TimeSpan position, TimeSpan duration)
 	{
 		ProgramPlayer.UpdateProgress(position, duration, state);
+		if (state == DeckPlaybackState.Playing && _pendingPlayLogItem != null)
+		{
+			RecordPlay(_pendingPlayLogItem, "Deck");
+			_pendingPlayLogItem = null;
+		}
 	}
 
 	private void OnTelemetryUpdated(AudioTelemetrySnapshot snap)
@@ -1129,12 +1224,47 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			LibraryItem? item = PickNextAutomationItem();
 			if (item != null) PlayLibraryItem(item);
 		}
+		else if (!EmergencyFallbackPlaysetId.HasValue)
+		{
+			// A hand-built queue simply finished. With no automation or fallback playset this is not dead air.
+			_audioService.WantsPlayback = false;
+			ActivityStatus = "Queue finished.";
+		}
+	}
+
+	/// <summary>Adds to the play log once the deck is really playing (a loaded but unplayed file is not logged).</summary>
+	private void LogPlay(LibraryItem item)
+	{
+		_pendingPlayLogItem = null;
+		if (ProgramPlayer.IsPlaying) RecordPlay(item, "Deck");
+		else _pendingPlayLogItem = item;
+	}
+
+	private void RecordPlay(LibraryItem item, string how)
+	{
+		if (PlayLogEnabled) _playLog.Record(item, how);
+	}
+
+	private void LogOverlay(LibraryItem item, string how) => RecordPlay(item, how);
+
+	private bool FireOverlay(LibraryItem item, double duckDb)
+	{
+		bool ok = _audioService.TriggerOverlay(item.FilePath, true, duckDb, 1.0);
+		if (ok) LogOverlay(item, "Overlay");
+		return ok;
 	}
 
 	private void OnPreloadedTrackStarted(string filePath, TransitionPlan? plan)
 	{
-		LibraryItem? item = _preloadedProgramItem;
-		_preloadedProgramItem = null;
+		// This arrives from the audio thread, so the deck may already have moved on to something else.
+		if (!string.Equals(_audioService.CurrentFilePath, filePath, StringComparison.OrdinalIgnoreCase)) return;
+
+		LibraryItem? item = null;
+		if (string.Equals(_preloadedProgramItem?.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+		{
+			item = _preloadedProgramItem;
+			_preloadedProgramItem = null;
+		}
 
 		// If an intro-overlay sweeper (OVL) sat directly ahead of the preloaded track, consume and arm it!
 		if (Queue.Count > 1 && Queue[0].IsSweeperOverlayCue &&
@@ -1156,6 +1286,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		_currentProgramItem = item;
 		Library.MarkItemPlayed(item);
 		ExportNowPlaying(item);
+		LogPlay(item);
 		ProgramPlayer.SetTrackFromAutoMixPreload(item);
 
 		HandleProgramTrackStarted(item);
@@ -1202,53 +1333,58 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 	private void CheckDeadAirWatchdog()
 	{
-		if (!SilenceWatchdogEnabled || !ProgramPlayer.IsPlaying || _currentProgramItem == null)
+		DeadAirAction action = _deadAirMonitor.Tick(new DeadAirSample(
+			SilenceWatchdogEnabled,
+			_audioService.WantsPlayback,
+			ProgramPlayer.IsPlaying,
+			ProgramPlayer.Position,
+			_audioService.LatestTelemetry.ConsecutiveSilenceSeconds,
+			_audioService.FramesRendered,
+			SilenceWatchdogTimeoutSeconds));
+		if (action == DeadAirAction.None) return;
+
+		LogService.Warn("Watchdog", $"Dead air: {action} (track '{_currentProgramItem?.Title ?? "none"}')");
+		switch (action)
 		{
-			_programStallDuration = TimeSpan.Zero;
-			_lastProgramPosition = TimeSpan.Zero;
-			return;
+			case DeadAirAction.RestartOutput:
+				ActivityStatus = "Dead-air watchdog: sound device stalled, reopening it.";
+				_audioService.RestartOutput();
+				return;
+			case DeadAirAction.ForceHeadless:
+				ActivityStatus = "Dead-air watchdog: sound device still stalled, using the software clock.";
+				_audioService.ForceHeadlessFailover("Sound device stopped responding");
+				return;
 		}
 
-		int timeoutSec = Math.Max(3, SilenceWatchdogTimeoutSeconds);
-
-		// 1. Real Audio-Level Silence Check (catches corrupted silent audio files or muted decoder failures!)
-		bool audioDeadAir = _audioService.LatestTelemetry.ConsecutiveSilenceSeconds >= timeoutSec;
-
-		// 2. Transport Stall Check (catches frozen wave device/stream)
-		TimeSpan pos = ProgramPlayer.Position;
-		if (pos == _lastProgramPosition && ProgramPlayer.Duration > TimeSpan.FromSeconds(5))
+		if (DateTime.UtcNow < _nextRecoveryUtc) return;
+		if (!RecoverPlayback())
 		{
-			_programStallDuration += TimeSpan.FromSeconds(1);
+			_nextRecoveryUtc = DateTime.UtcNow.AddSeconds(20);
+			ActivityStatus = "Dead air and nothing playable. Check the music folder, queue and fallback playset.";
 		}
-		else
-		{
-			_lastProgramPosition = pos;
-			_programStallDuration = TimeSpan.Zero;
-		}
-		bool transportStalled = _programStallDuration.TotalSeconds >= timeoutSec;
+	}
 
-		if (audioDeadAir || transportStalled)
-		{
-			_programStallDuration = TimeSpan.Zero;
-			string cause = audioDeadAir ? "audio silence detected" : "transport stall detected";
-			LogService.Warn("Watchdog", $"Dead-air recovery triggered ({cause}) on '{_currentProgramItem.Title}'");
-			ActivityStatus = $"Dead-air watchdog: {cause} — auto-recovering!";
+	/// <summary>Queue first, then the emergency playset, then Auto-DJ.</summary>
+	private bool RecoverPlayback()
+	{
+		string? before = _audioService.CurrentFilePath;
+		bool Moved() => ProgramPlayer.IsPlaying && !string.Equals(before, _audioService.CurrentFilePath, StringComparison.OrdinalIgnoreCase);
 
-			if (Queue.Count > 0)
-			{
-				PlayNextFromQueue();
-			}
-			else if (EmergencyFallbackPlaysetId.HasValue)
-			{
-				Playset? fallbackPs = Library.Playsets.FirstOrDefault(p => p.Id == EmergencyFallbackPlaysetId.Value);
-				if (fallbackPs != null) LoadPlaysetToQueue(fallbackPs, replace: true, shuffle: true);
-			}
-			else if (AutoScheduleEnabled)
-			{
-				LibraryItem? next = PickNextAutomationItem();
-				if (next != null) PlayLibraryItem(next);
-			}
+		if (Queue.Count > 0)
+		{
+			PlayNextFromQueue();
+			if (Moved()) return true;
 		}
+		if (EmergencyFallbackPlaysetId.HasValue &&
+			Library.Playsets.FirstOrDefault(p => p.Id == EmergencyFallbackPlaysetId.Value) is Playset fallback)
+		{
+			LoadPlaysetToQueue(fallback, replace: true, shuffle: true);
+			// Loading only starts an idle deck; when the deck is stuck on a silent track it has to be moved on.
+			if (!Moved() && Queue.Count > 0) PlayNextFromQueue();
+			if (Moved()) return true;
+		}
+		LibraryItem? next = AutoScheduleEnabled ? PickNextAutomationItem() : null;
+		return next != null && PlayLibraryItem(next, smoothCrossfadeIfPlaying: ProgramPlayer.IsPlaying);
 	}
 
 	private void CheckTopOfHourSync(DateTime localNow)
@@ -1282,7 +1418,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		MarkRadioIdServed(targetHourBucket);
 		if (RadioIdEnforcementMode == StationIdEnforcementMode.OverlayAtTarget && ProgramPlayer.IsPlaying)
 		{
-			_audioService.TriggerOverlay(id.FilePath, true, RadioIdOverlayDuckDb, 1.0);
+			FireOverlay(id, RadioIdOverlayDuckDb);
 			ActivityStatus = $"Top-of-Hour Sync (:{TopOfHourTargetMinute:00}) fired overlay Station ID '{id.Title}'.";
 		}
 		else
@@ -1417,6 +1553,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			if (_audioService.PreloadNext(next))
 			{
 				_preloadedProgramItem = next;
+			}
+			else
+			{
+				// Do not leave an older track armed; at the end of this one the queue steps over the bad file.
+				ClearGaplessPreload();
+				ActivityStatus = $"'{next.Title}' cannot be opened and will be skipped.";
 			}
 		}
 		UpdateTransitionPreviewText();
@@ -1900,7 +2042,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		{
 			LibraryItem overlaySwp = _pendingOverlaySweeper;
 			_pendingOverlaySweeper = null;
-			if (_audioService.TriggerOverlay(overlaySwp.FilePath, true, SweeperOverlayDuckDb, 1.0))
+			if (FireOverlay(overlaySwp, SweeperOverlayDuckDb))
 			{
 				_songsSinceSweeper = 0;
 				_lastSweeperPlayedUtc = DateTime.UtcNow;
@@ -2029,7 +2171,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			MarkRadioIdServed(decision.TargetTimeLocal);
 			if (ProgramPlayer.IsPlaying)
 			{
-				_audioService.TriggerOverlay(id.FilePath, true, RadioIdOverlayDuckDb, 1.0);
+				FireOverlay(id, RadioIdOverlayDuckDb);
 				ActivityStatus = $"Station ID overlay aired: '{id.Title}' ({RadioIdOverlayDuckDb:0.0} dB duck).";
 			}
 			else
@@ -2145,8 +2287,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			TimeSpan.FromSeconds(RadioIdMinDurationSeconds),
 			TimeSpan.FromSeconds(RadioIdMaxDurationSeconds));
 
+	private void BackupLibraryDaily()
+	{
+		if (_lastBackupDate == DateTime.Today) return;
+		_lastBackupDate = DateTime.Today;
+		string path = RadioLibraryContext.GetDefaultDatabasePath();
+		Task.Run(() =>
+		{
+			try
+			{
+				if (DatabaseGuard.BackupDaily(path, DatabaseBackupFolder)) LogService.Info("Database", "Daily library backup saved.");
+			}
+			catch (Exception ex)
+			{
+				LogService.Warn("Database", $"Daily library backup failed: {ex.Message}");
+			}
+		});
+	}
+
 	private void MaintainAutoDjHour()
 	{
+		BackupLibraryDaily();
 		UpdateAutomationCues();
 		RotationTimelineRevision++;
 		if (!AutoScheduleEnabled) return;
@@ -2283,7 +2444,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	{
 		NormalizeStreamConfig();
 		StreamTestStatus = "Testing connection...";
-		var (ok, message) = await StreamingService.TestConnectionAsync(StreamConfig);
+		var (ok, message) = await StreamingService.TestConnectionAsync(StreamConfig, verifyLogin: !_streamingService.IsConnected && !_isConnectingStream);
 		StreamTestStatus = (ok ? "PASS: " : "FAIL: ") + message;
 	}
 
@@ -2405,13 +2566,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 	private void OpenLogsFolder()
 	{
+		OpenFolder(LogService.LogFolder);
+	}
+
+	private void OpenFolder(string folder)
+	{
 		try
 		{
-			Process.Start(new ProcessStartInfo { FileName = LogService.LogFolder, UseShellExecute = true });
+			Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
 		}
 		catch (Exception ex)
 		{
-			ActivityStatus = $"Could not open logs folder: {ex.Message}";
+			ActivityStatus = $"Could not open folder: {ex.Message}";
 		}
 	}
 
@@ -2599,9 +2765,30 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		InputAudioDevices.Clear();
 		foreach (AudioDeviceInfo d in AudioPlaybackService.GetInputDevices()) InputAudioDevices.Add(d);
 
-		if (!OutputAudioDevices.Any(d => d.DeviceNumber == SelectedOutputDeviceNumber)) SelectedOutputDeviceNumber = -1;
-		if (!OutputAudioDevices.Any(d => d.DeviceNumber == SelectedPflOutputDeviceNumber)) SelectedPflOutputDeviceNumber = -1;
-		if (!InputAudioDevices.Any(d => d.DeviceNumber == SelectedInputDeviceNumber)) SelectedInputDeviceNumber = -1;
+		SelectedOutputDeviceNumber = MatchDevice(OutputAudioDevices, SelectedOutputDeviceNumber, _settings.OutputDeviceName, MissingDeviceBase);
+		SelectedPflOutputDeviceNumber = MatchDevice(OutputAudioDevices, SelectedPflOutputDeviceNumber, _settings.PflOutputDeviceName, MissingDeviceBase + 1);
+		SelectedInputDeviceNumber = MatchDevice(InputAudioDevices, SelectedInputDeviceNumber, _settings.InputDeviceName, MissingDeviceBase + 2);
+
+		// Settings from older versions hold only a number; remember the name from now on.
+		_settings.OutputDeviceName = KeepOrFill(_settings.OutputDeviceName, SelectedOutputDeviceNumber, OutputAudioDevices);
+		_settings.PflOutputDeviceName = KeepOrFill(_settings.PflOutputDeviceName, SelectedPflOutputDeviceNumber, OutputAudioDevices);
+		_settings.InputDeviceName = KeepOrFill(_settings.InputDeviceName, SelectedInputDeviceNumber, InputAudioDevices);
+		OnPropertyChanged(nameof(SelectedOutputDeviceNumber));
+		OnPropertyChanged(nameof(SelectedPflOutputDeviceNumber));
+		OnPropertyChanged(nameof(SelectedInputDeviceNumber));
+		ApplyLiveAudioSettings();
+	}
+
+	private static string KeepOrFill(string name, int number, IReadOnlyList<AudioDeviceInfo> devices) =>
+		name.Length > 0 ? name : AudioDeviceResolver.NameFor(number, devices);
+
+	/// <summary>Finds the saved device; if it is unplugged, lists it as "not connected" so the choice is kept.</summary>
+	private static int MatchDevice(ObservableCollection<AudioDeviceInfo> devices, int number, string name, int placeholder)
+	{
+		int match = AudioDeviceResolver.Resolve(number, name, devices);
+		if (match != AudioDeviceResolver.WindowsDefault || name.Length == 0) return match;
+		devices.Add(new AudioDeviceInfo { DeviceNumber = placeholder, Name = name + " - not connected" });
+		return placeholder;
 	}
 
 	private void ApplyLiveAudioSettings()
@@ -2610,8 +2797,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		UpdateTransitionPreviewText();
 	}
 
+	/// <summary>Saves shortly after the last change, so dragging a slider does not write the file dozens of times.</summary>
 	private void SaveSettingsSafe()
 	{
+		_settingsSaveTimer.Stop();
+		_settingsSaveTimer.Start();
+	}
+
+	private void SaveSettingsNow()
+	{
+		_settingsSaveTimer.Stop();
 		try { _settingsService.Save(_settings); }
 		catch (Exception ex) { LogService.Warn("Settings", $"Save failed: {ex.Message}"); }
 	}
@@ -2932,7 +3127,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 		if (ProgramPlayer.IsPlaying)
 		{
-			_audioService.TriggerOverlay(swp.FilePath, true, SweeperOverlayDuckDb, 1.0);
+			FireOverlay(swp, SweeperOverlayDuckDb);
 			ActivityStatus = $"Test Sweeper overlay: '{swp.Title}' ({swp.Duration.TotalSeconds:0.1}s, duck {SweeperOverlayDuckDb:0.0} dB).";
 		}
 		else
@@ -2954,7 +3149,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 		if (ProgramPlayer.IsPlaying)
 		{
-			_audioService.TriggerOverlay(id.FilePath, true, RadioIdOverlayDuckDb, 1.0);
+			FireOverlay(id, RadioIdOverlayDuckDb);
 			ActivityStatus = $"Test Station ID overlay: '{id.Title}' ({id.Duration.TotalSeconds:0.1}s, duck {RadioIdOverlayDuckDb:0.0} dB).";
 		}
 		else
@@ -3040,7 +3235,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 			string downloadedFile = await _updateService.DownloadAssetAsync(asset, progress, GitUpdateToken);
 			PersistQueueSafe();
-			SaveSettingsSafe();
+			SaveSettingsNow();
 
 			bool launched = GitUpdateService.LaunchDownloadedUpdate(
 				downloadedFile,
@@ -3117,6 +3312,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	{
 		_disposed = true;
 		PersistQueueSafe();
+		SaveSettingsNow();
 		_streamConnectionDesired = false;
 		CancelStreamReconnect();
 		_clockTimer.Stop();

@@ -46,3 +46,10 @@ public static class AudioFolderScanner
 		return false;
 	}
 }
+
+public static class LibrarySyncPolicy
+{
+	/// <summary>True when so much of the library vanished at once that it should not be deleted automatically.</summary>
+	public static bool LooksLikeStorageFailure(int trackedCount, int missingCount) =>
+		missingCount > 10 && missingCount * 2 > trackedCount;
+}

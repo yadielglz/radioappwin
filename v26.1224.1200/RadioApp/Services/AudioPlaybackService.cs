@@ -27,7 +27,7 @@ public sealed class AudioPlaybackService : IDisposable
 	private readonly BroadcastMixerBus _mixerBus;
 	private readonly MasterDspProcessor _masterDsp;
 	private readonly LocalMonitorVolumeProvider _monitorStage;
-	private readonly SampleToWaveProvider16 _outputWaveProvider;
+	private readonly SwitchableOutputFeed _outputFeed;
 	private readonly DispatcherTimer _uiTimer;
 	private readonly object _outputGate = new object();
 
@@ -36,9 +36,20 @@ public sealed class AudioPlaybackService : IDisposable
 	private bool _autoFallbackToHeadless = true;
 	private bool _cloudUnattendedMode = true;
 	private bool _isUsingHeadlessClock;
-	private bool _failedOverDueToRdpDisconnect;
-	private bool _manualStop;
-	private bool _disposed;
+	private bool _failedOver;
+	private volatile bool _sessionDisconnected;
+	private bool _usingSubstituteDevice;
+	private string _outputDeviceName = string.Empty;
+	private string _pflDeviceName = string.Empty;
+	private int _restoreCheckRunning;
+	private DateTime _lastOutputFailureUtc = DateTime.MinValue;
+	private readonly DispatcherTimer _deviceTimer;
+	private DateTime _restoredAtUtc = DateTime.MinValue;
+	private DateTime _nextRestoreUtc = DateTime.MinValue;
+	private TimeSpan _restoreBackoff = MinRestoreBackoff;
+	private static readonly TimeSpan MinRestoreBackoff = TimeSpan.FromSeconds(10);
+	private static readonly TimeSpan MaxRestoreBackoff = TimeSpan.FromMinutes(20);
+	private volatile bool _disposed;
 	private AppSettings? _latestSettings;
 	private DeckPlaybackState _state = DeckPlaybackState.Stopped;
 
@@ -60,16 +71,30 @@ public sealed class AudioPlaybackService : IDisposable
 	public bool IsMicTalkOverActive => _micActive;
 	public bool IsPflPlaying => _pflOutput != null && _pflOutput.PlaybackState == PlaybackState.Playing;
 	public bool IsUsingHeadlessClock => _isUsingHeadlessClock;
+	public bool HasTrack => _autoMix.CurrentTrack != null;
+	public string? CurrentFilePath => _autoMix.CurrentTrack?.Cue.FilePath;
+
+	/// <summary>
+	/// What the operator (or automation) wants, as opposed to what the deck is doing. Cleared only by
+	/// Stop, Pause and Eject, so a deck that died can be told apart from one stopped on purpose.
+	/// </summary>
+	public bool WantsPlayback { get; set; }
+
+	/// <summary>Frames pulled by the output so far; stands still when the device has stalled.</summary>
+	public long FramesRendered => _masterDsp.TotalFramesRendered;
 	public AudioTelemetrySnapshot LatestTelemetry => _masterDsp.LatestTelemetry;
 
 	public string ActiveClockStatusText => _isUsingHeadlessClock
-		? (_failedOverDueToRdpDisconnect ? "CLOUD CLOCK (RDP Failover Active)" : "CLOUD CLOCK (Headless 24/7)")
-		: "HARDWARE AUDIO";
+		? (_failedOver
+			? (_sessionDisconnected ? "CLOUD CLOCK (RDP Failover Active)" : "CLOUD CLOCK (Sound device lost, retrying)")
+			: "CLOUD CLOCK (Headless 24/7)")
+		: (_usingSubstituteDevice ? $"WINDOWS DEFAULT ('{_outputDeviceName}' not connected)" : "HARDWARE AUDIO");
 
 	public event Action<DeckPlaybackState, TimeSpan, TimeSpan>? PlaybackUpdated;
 	public event Action<AudioTelemetrySnapshot>? TelemetryUpdated;
 	public event Action<string, bool>? OutputEngineStatusChanged;
 	public event Action? TrackEnded;
+	public event Action? MicTalkOverLost;
 	public event Action<string, TransitionPlan?>? PreloadedTrackStarted;
 	public event Action<string>? PlaybackFailed;
 	public event Action<byte[]>? ProgramOutputAvailable;
@@ -82,12 +107,13 @@ public sealed class AudioPlaybackService : IDisposable
 
 	public AudioPlaybackService()
 	{
-		_mixerBus = new BroadcastMixerBus(_autoMix);
+		_mixerBus = new BroadcastMixerBus(_autoMix) { ContinuousOutput = true, ProgramActive = false };
 		_masterDsp = new MasterDspProcessor(_mixerBus, pcm => ProgramOutputAvailable?.Invoke(pcm));
 		_monitorStage = new LocalMonitorVolumeProvider(_masterDsp);
-		_outputWaveProvider = new SampleToWaveProvider16(_monitorStage);
+		_outputFeed = new SwitchableOutputFeed(new SampleToWaveProvider16(_monitorStage));
 
 		_autoMix.PreloadedTrackStarted += OnAutoMixPreloadedTrackStarted;
+		_autoMix.TrackQueueExhausted += OnAutoMixQueueExhausted;
 
 		if (OperatingSystem.IsWindows())
 		{
@@ -111,6 +137,10 @@ public sealed class AudioPlaybackService : IDisposable
 			TelemetryUpdated?.Invoke(_masterDsp.LatestTelemetry);
 		};
 		_uiTimer.Start();
+
+		_deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+		_deviceTimer.Tick += (_, _) => TryRestoreConfiguredDevice();
+		_deviceTimer.Start();
 	}
 
 	public static IReadOnlyList<AudioDeviceInfo> GetOutputDevices()
@@ -160,6 +190,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		_latestSettings = settings;
 		_pflDeviceNumber = settings.PflOutputDeviceNumber;
+		_pflDeviceName = settings.PflOutputDeviceName;
 		_autoFallbackToHeadless = settings.AutoFallbackToHeadlessClock;
 		_cloudUnattendedMode = settings.CloudUnattendedModeEnabled;
 
@@ -177,14 +208,12 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 
 		// Live hot-swap output device (including switching to/from Headless Cloud Clock!)
-		if (_outputDeviceNumber != settings.OutputDeviceNumber)
+		if (_outputDeviceNumber != settings.OutputDeviceNumber ||
+			!string.Equals(_outputDeviceName, settings.OutputDeviceName, StringComparison.OrdinalIgnoreCase))
 		{
 			_outputDeviceNumber = settings.OutputDeviceNumber;
-			_failedOverDueToRdpDisconnect = false;
-			if (_masterOutput != null)
-			{
-				HotSwapOutput(forceHeadless: _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber, rdpReason: null);
-			}
+			_outputDeviceName = settings.OutputDeviceName;
+			if (_masterOutput != null) SwapOutput(failoverReason: null);
 		}
 	}
 
@@ -192,8 +221,11 @@ public sealed class AudioPlaybackService : IDisposable
 
 	public void ForceHeadlessFailover(string reason)
 	{
-		HotSwapOutput(forceHeadless: true, rdpReason: reason);
+		SwapOutput(failoverReason: reason);
 	}
+
+	/// <summary>Closes and reopens the configured device, for when a driver stops pulling audio without an error.</summary>
+	public void RestartOutput() => SwapOutput(failoverReason: null);
 
 	public bool LoadTrack(LibraryItem item, bool smoothCrossfadeIfPlaying = false)
 	{
@@ -219,12 +251,10 @@ public sealed class AudioPlaybackService : IDisposable
 
 			lock (_outputGate)
 			{
-				_manualStop = true;
-				_masterOutput?.Stop();
+				_mixerBus.ProgramActive = false;
 				_autoMix.SetCurrent(stream, seekToEffectiveStart: true);
 				_masterDsp.ResetSilenceCounter();
 				_state = DeckPlaybackState.Stopped;
-				_manualStop = false;
 			}
 			PlaybackUpdated?.Invoke(_state, Position, Duration);
 			return true;
@@ -273,32 +303,25 @@ public sealed class AudioPlaybackService : IDisposable
 			PlaybackFailed?.Invoke("Load a playable audio file first.");
 			return;
 		}
-		EnsureMasterOutputInitialized();
+		WantsPlayback = true;
 		lock (_outputGate)
 		{
-			_manualStop = false;
 			_masterDsp.ResetSilenceCounter();
-			try
-			{
-				_masterOutput?.Play();
-				_state = DeckPlaybackState.Playing;
-			}
-			catch (Exception ex) when (_autoFallbackToHeadless && !_isUsingHeadlessClock)
-			{
-				LogService.Warn("CloudPC", $"Hardware output Play() failed ({ex.Message}); failing over to Headless Broadcast Clock.");
-				HotSwapOutputLocked(forceHeadless: true, rdpReason: ex.Message, keepPlaying: true);
-			}
+			_mixerBus.ProgramActive = true;
+			StartOutputLocked();
+			_state = DeckPlaybackState.Playing;
 		}
 		PlaybackUpdated?.Invoke(_state, Position, Duration);
 	}
 
 	public void Pause()
 	{
+		WantsPlayback = false;
 		lock (_outputGate)
 		{
-			if (_masterOutput != null && _state == DeckPlaybackState.Playing)
+			if (_state == DeckPlaybackState.Playing)
 			{
-				_masterOutput.Pause();
+				_mixerBus.ProgramActive = false;
 				_state = DeckPlaybackState.Paused;
 			}
 		}
@@ -307,15 +330,21 @@ public sealed class AudioPlaybackService : IDisposable
 
 	public void Stop()
 	{
+		WantsPlayback = false;
 		lock (_outputGate)
 		{
-			_manualStop = true;
-			_masterOutput?.Stop();
-			_autoMix.SeekCurrent(_autoMix.CurrentTrack?.Cue.EffectiveStart ?? TimeSpan.Zero);
+			_mixerBus.ProgramActive = false;
 			_state = DeckPlaybackState.Stopped;
-			_manualStop = false;
 		}
+		_autoMix.SeekCurrent(_autoMix.CurrentTrack?.Cue.EffectiveStart ?? TimeSpan.Zero);
 		PlaybackUpdated?.Invoke(_state, Position, Duration);
+	}
+
+	/// <summary>Stops and unloads the deck.</summary>
+	public void Eject()
+	{
+		Stop();
+		_autoMix.Reset();
 	}
 
 	public void Seek(TimeSpan position)
@@ -343,13 +372,7 @@ public sealed class AudioPlaybackService : IDisposable
 				reader);
 			_mixerBus.AddOverlay(overlay);
 
-			lock (_outputGate)
-			{
-				if (_masterOutput != null && _masterOutput.PlaybackState != PlaybackState.Playing)
-				{
-					_masterOutput.Play();
-				}
-			}
+			lock (_outputGate) { StartOutputLocked(); }
 			return true;
 		}
 		catch (Exception ex)
@@ -377,13 +400,7 @@ public sealed class AudioPlaybackService : IDisposable
 				reader);
 			_mixerBus.AddOverlay(overlay);
 
-			lock (_outputGate)
-			{
-				if (_masterOutput != null && _masterOutput.PlaybackState != PlaybackState.Playing)
-				{
-					_masterOutput.Play();
-				}
-			}
+			lock (_outputGate) { StartOutputLocked(); }
 			return true;
 		}
 		catch (Exception ex)
@@ -417,11 +434,20 @@ public sealed class AudioPlaybackService : IDisposable
 			};
 			_micInput = new WaveInEvent
 			{
-				DeviceNumber = inputDeviceNumber,
+				DeviceNumber = AudioDeviceResolver.Resolve(inputDeviceNumber, _latestSettings?.InputDeviceName, GetInputDevices()),
 				WaveFormat = waveFormat,
 				BufferMilliseconds = 40
 			};
 			_micInput.DataAvailable += (_, e) => _micBuffer?.AddSamples(e.Buffer, 0, e.BytesRecorded);
+			WaveInEvent mic = _micInput;
+			mic.RecordingStopped += (_, e) => DispatchUi(() =>
+			{
+				// Ignore our own StopMicTalkOver; only an unplugged or failed microphone gets past this.
+				if (_disposed || !ReferenceEquals(_micInput, mic)) return;
+				LogService.Warn("MicTalkOver", $"Microphone stopped unexpectedly: {e.Exception?.Message ?? "device lost"}");
+				StopMicTalkOver();
+				MicTalkOverLost?.Invoke();
+			});
 
 			ISampleProvider micStereo = new MonoToStereoSampleProvider(_micBuffer.ToSampleProvider());
 			_mixerBus.AddOverlay(new OverlayChannel("mic:talkover", micStereo, 1.0f, true, duckDb));
@@ -429,13 +455,7 @@ public sealed class AudioPlaybackService : IDisposable
 			_micInput.StartRecording();
 			_micActive = true;
 
-			lock (_outputGate)
-			{
-				if (_masterOutput != null && _masterOutput.PlaybackState != PlaybackState.Playing)
-				{
-					_masterOutput.Play();
-				}
-			}
+			lock (_outputGate) { StartOutputLocked(); }
 			return true;
 		}
 		catch (Exception ex)
@@ -452,10 +472,11 @@ public sealed class AudioPlaybackService : IDisposable
 		_micActive = false;
 		_mixerBus.SetMicDucking(false, -12.0);
 		_mixerBus.StopOverlay("mic:talkover");
-		try { _micInput?.StopRecording(); } catch { }
-		_micInput?.Dispose();
+		WaveInEvent? mic = _micInput;
 		_micInput = null;
 		_micBuffer = null;
+		try { mic?.StopRecording(); } catch { }
+		mic?.Dispose();
 	}
 
 	public bool PlayPfl(string filePath, TimeSpan? startAt = null)
@@ -474,7 +495,7 @@ public sealed class AudioPlaybackService : IDisposable
 				_pflReader.CurrentTime = startAt.Value;
 			}
 			ISampleProvider stereo = AudioFileProbeCore.NormalizeToStereo44100(_pflReader);
-			_pflOutput = new WaveOutEvent { DeviceNumber = _pflDeviceNumber, DesiredLatency = 100 };
+			_pflOutput = new WaveOutEvent { DeviceNumber = AudioDeviceResolver.Resolve(_pflDeviceNumber, _pflDeviceName, GetOutputDevices()), DesiredLatency = 100 };
 			_pflOutput.Init(new SampleToWaveProvider16(stereo));
 			_pflOutput.Play();
 			return true;
@@ -519,33 +540,60 @@ public sealed class AudioPlaybackService : IDisposable
 
 	private void OnWindowsSessionSwitch(object sender, SessionSwitchEventArgs e)
 	{
-		if (_disposed || !_cloudUnattendedMode) return;
+		if (_disposed) return;
+		if (e.Reason is SessionSwitchReason.RemoteDisconnect or SessionSwitchReason.ConsoleDisconnect) _sessionDisconnected = true;
+		else if (e.Reason is SessionSwitchReason.RemoteConnect or SessionSwitchReason.ConsoleConnect) _sessionDisconnected = false;
+		else return;
 
 		LogService.Info("CloudPC", $"Windows session event: {e.Reason}");
+		if (!_cloudUnattendedMode) return;
 
-		if (e.Reason is SessionSwitchReason.RemoteDisconnect or SessionSwitchReason.ConsoleDisconnect)
+		if (_sessionDisconnected)
 		{
-			// Proactively switch to Headless Broadcast Clock BEFORE Windows tears down RDP Remote Audio!
+			// Switch before Windows tears down the Remote Desktop audio device.
 			if (_autoFallbackToHeadless && !_isUsingHeadlessClock && _masterOutput != null)
 			{
-				LogService.Info("CloudPC", "RDP disconnected — switching seamlessly to Headless Broadcast Clock to keep stream alive!");
-				HotSwapOutput(forceHeadless: true, rdpReason: "RDP session disconnected");
+				SwapOutput(failoverReason: "RDP session disconnected");
 			}
 		}
-		else if (e.Reason is SessionSwitchReason.RemoteConnect or SessionSwitchReason.ConsoleConnect)
+		else
 		{
-			// If we failed over during RDP disconnect (and user's configured device wasn't explicitly Headless), restore local audio!
-			if (_failedOverDueToRdpDisconnect && _outputDeviceNumber != AppVersionInfo.HeadlessCloudClockDeviceNumber)
-			{
-				Task.Run(async () =>
-				{
-					await Task.Delay(1500).ConfigureAwait(false);
-					if (_disposed) return;
-					LogService.Info("CloudPC", "RDP reconnected — restoring hardware/RDP audio monitor output.");
-					HotSwapOutput(forceHeadless: false, rdpReason: null);
-				});
-			}
+			Task.Delay(1500).ContinueWith(_ => TryRestoreConfiguredDevice(), TaskScheduler.Default);
 		}
+	}
+
+	/// <summary>
+	/// After a failover, quietly tries to get back to the operator's sound card. The device is opened
+	/// first and only then swapped in, so a failed attempt is not audible.
+	/// </summary>
+	private void TryRestoreConfiguredDevice()
+	{
+		bool lost = _isUsingHeadlessClock && _failedOver && !_sessionDisconnected;
+		if (_disposed || !(lost || _usingSubstituteDevice) || DateTime.UtcNow < _nextRestoreUtc) return;
+		if (System.Threading.Interlocked.Exchange(ref _restoreCheckRunning, 1) != 0) return;
+		Task.Run(() =>
+		{
+			try
+			{
+				IReadOnlyList<AudioDeviceInfo> devices = GetOutputDevices();
+				if (devices.Count <= 2) return; // only the two virtual entries: no sound card present
+				int resolved = AudioDeviceResolver.Resolve(_outputDeviceNumber, _outputDeviceName, devices);
+				if (_usingSubstituteDevice && !_isUsingHeadlessClock && resolved < 0) return;
+				if (SwapOutput(failoverReason: null, keepCurrentOnFailure: true))
+				{
+					_restoredAtUtc = DateTime.UtcNow;
+					LogService.Info("AudioOutput", $"Sound device is back: {ActiveClockStatusText}");
+				}
+			}
+			catch (Exception ex)
+			{
+				LogService.Warn("AudioOutput", $"Device restore attempt failed: {ex.Message}");
+			}
+			finally
+			{
+				System.Threading.Interlocked.Exchange(ref _restoreCheckRunning, 0);
+			}
+		});
 	}
 
 	private ManagedTrackStream CreateManagedTrackStream(LibraryItem item)
@@ -573,117 +621,156 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		lock (_outputGate)
 		{
-			if (_masterOutput == null)
-			{
-				HotSwapOutputLocked(
-					forceHeadless: _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber,
-					rdpReason: null,
-					keepPlaying: false);
-			}
+			if (_masterOutput == null) SwapOutputLocked(failoverReason: null, keepCurrentOnFailure: false);
 		}
 	}
 
-	private void HotSwapOutput(bool forceHeadless, string? rdpReason)
+	/// <summary>
+	/// Starts the output if it is not already running. Once started it keeps running (silence when
+	/// idle) until the app closes or the device is changed.
+	/// </summary>
+	private void StartOutputLocked()
+	{
+		EnsureMasterOutputInitialized();
+		if (_masterOutput!.PlaybackState == PlaybackState.Playing) return;
+		try
+		{
+			_masterOutput.Play();
+		}
+		catch (Exception ex) when (_autoFallbackToHeadless && !_isUsingHeadlessClock)
+		{
+			LogService.Warn("AudioOutput", $"Sound device would not start ({ex.Message}); using the software clock.");
+			SwapOutputLocked(failoverReason: ex.Message, keepCurrentOnFailure: false);
+			_masterOutput!.Play();
+		}
+	}
+
+	private bool SwapOutput(string? failoverReason, bool keepCurrentOnFailure = false)
 	{
 		lock (_outputGate)
 		{
-			bool wasPlaying = _state == DeckPlaybackState.Playing;
-			HotSwapOutputLocked(forceHeadless, rdpReason, keepPlaying: wasPlaying);
+			if (_disposed) return false;
+			bool wasRunning = _masterOutput?.PlaybackState == PlaybackState.Playing || _state == DeckPlaybackState.Playing;
+			if (!SwapOutputLocked(failoverReason, keepCurrentOnFailure)) return false;
+			if (wasRunning) StartOutputLocked();
+			return true;
 		}
 	}
 
-	private void HotSwapOutputLocked(bool forceHeadless, string? rdpReason, bool keepPlaying)
+	/// <param name="failoverReason">Set to force the software clock because the device failed.</param>
+	/// <param name="keepCurrentOnFailure">When the device cannot be opened, leave the running output alone.</param>
+	private bool SwapOutputLocked(string? failoverReason, bool keepCurrentOnFailure)
 	{
-		if (_masterOutput != null)
-		{
-			_masterOutput.PlaybackStopped -= HandleMasterPlaybackStopped;
-			_manualStop = true;
-			try { _masterOutput.Stop(); } catch { }
-			try { _masterOutput.Dispose(); } catch { }
-			_masterOutput = null;
-			_manualStop = false;
-		}
+		bool headlessChosen = _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber;
+		IWaveProvider tap = _outputFeed.CreateTap();
+		IWavePlayer? replacement = null;
+		bool substitute = false;
 
-		bool useHeadless = forceHeadless || _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber;
-
-		if (!useHeadless)
+		if (!headlessChosen && failoverReason == null)
 		{
+			WaveOutEvent? hw = null;
 			try
 			{
-				if (WaveOut.DeviceCount <= 0)
-				{
-					throw new InvalidOperationException("No Windows audio playback devices are available.");
-				}
-				var hw = new WaveOutEvent
-				{
-					DesiredLatency = 90,
-					NumberOfBuffers = 3,
-					DeviceNumber = _outputDeviceNumber
-				};
-				hw.Init(_outputWaveProvider);
-				hw.PlaybackStopped += HandleMasterPlaybackStopped;
-				_masterOutput = hw;
-				_isUsingHeadlessClock = false;
-				_failedOverDueToRdpDisconnect = false;
+				IReadOnlyList<AudioDeviceInfo> devices = GetOutputDevices();
+				if (devices.Count <= 2) throw new InvalidOperationException("No Windows audio playback devices are available.");
+				int device = AudioDeviceResolver.Resolve(_outputDeviceNumber, _outputDeviceName, devices);
+				substitute = device < 0 && _outputDeviceName.Length > 0;
+				hw = new WaveOutEvent { DesiredLatency = 90, NumberOfBuffers = 3, DeviceNumber = device };
+				hw.Init(tap);
+				replacement = hw;
 			}
-			catch (Exception ex) when (_autoFallbackToHeadless)
+			catch (Exception ex)
 			{
-				LogService.Warn("CloudPC", $"Hardware WaveOut unavailable ({ex.Message}); activating Headless Broadcast Clock.");
-				useHeadless = true;
-				rdpReason ??= ex.Message;
+				try { hw?.Dispose(); } catch { }
+				if (keepCurrentOnFailure) return false;
+				if (!_autoFallbackToHeadless) throw;
+				LogService.Warn("AudioOutput", $"Sound device unavailable ({ex.Message}); using the software clock.");
+				failoverReason = ex.Message;
+				substitute = false;
 			}
 		}
 
-		if (useHeadless)
+		if (replacement == null)
 		{
-			var headless = new HeadlessBroadcastClockPlayer();
-			headless.Init(_outputWaveProvider);
-			headless.PlaybackStopped += HandleMasterPlaybackStopped;
-			_masterOutput = headless;
-			_isUsingHeadlessClock = true;
-			_failedOverDueToRdpDisconnect = !string.IsNullOrWhiteSpace(rdpReason);
+			replacement = new HeadlessBroadcastClockPlayer();
+			replacement.Init(tap);
 		}
 
-		if (keepPlaying && _masterOutput != null)
+		IWavePlayer? old = _masterOutput;
+		replacement.PlaybackStopped += HandleMasterPlaybackStopped;
+		_masterOutput = replacement;
+		_outputFeed.Activate(tap);
+		_isUsingHeadlessClock = replacement is HeadlessBroadcastClockPlayer;
+		_failedOver = _isUsingHeadlessClock && !headlessChosen;
+		_usingSubstituteDevice = substitute;
+		if (_failedOver)
 		{
-			_masterOutput.Play();
-			_state = DeckPlaybackState.Playing;
+			// A device that opens but fails again soon would interrupt the program on every retry, so retry it less and less.
+			bool failedAgain = DateTime.UtcNow - _restoredAtUtc < TimeSpan.FromMinutes(2);
+			_restoreBackoff = failedAgain ? TimeSpan.FromTicks(Math.Min(_restoreBackoff.Ticks * 4, MaxRestoreBackoff.Ticks)) : MinRestoreBackoff;
+			_nextRestoreUtc = _sessionDisconnected ? DateTime.MinValue : DateTime.UtcNow + _restoreBackoff;
 		}
+		RetireOutput(old);
 
 		string statusText = ActiveClockStatusText;
 		bool isHeadless = _isUsingHeadlessClock;
 		DispatchUi(() => OutputEngineStatusChanged?.Invoke(statusText, isHeadless));
+		return true;
 	}
 
+	/// <summary>Closes a replaced output in the background, because closing a dead driver can block.</summary>
+	private void RetireOutput(IWavePlayer? old)
+	{
+		if (old == null) return;
+		old.PlaybackStopped -= HandleMasterPlaybackStopped;
+		Task.Run(async () =>
+		{
+			try { old.Stop(); } catch { }
+			await Task.Delay(300).ConfigureAwait(false); // let its playback thread leave the driver first
+			try { old.Dispose(); } catch { }
+		});
+	}
+
+	/// <summary>The output runs continuously, so any stop reported by the current device is a failure.</summary>
 	private void HandleMasterPlaybackStopped(object? sender, StoppedEventArgs e)
 	{
-		// Safety net: if a hardware audio device died mid-track (e.g. RDP cut off or USB unplugged),
-		// immediately fail over to HeadlessBroadcastClockPlayer so the stream NEVER stops!
-		bool hardwareError = e.Exception != null;
-		bool unexpectedHardwareDrop = !_manualStop && !_isUsingHeadlessClock && _state == DeckPlaybackState.Playing && _autoMix.CurrentTrack != null;
-
-		if ((hardwareError || unexpectedHardwareDrop) && _autoFallbackToHeadless && !_isUsingHeadlessClock && !_disposed)
+		// Leave the device's own callback thread before touching the output.
+		Task.Run(async () =>
 		{
-			string reason = e.Exception?.Message ?? "Audio endpoint removed (RDP/device disconnect)";
-			LogService.Warn("CloudPC", $"Detected audio output interruption: {reason}. Failing over to Headless Broadcast Clock!");
-			HotSwapOutput(forceHeadless: true, rdpReason: reason);
-			return;
-		}
+			if (_disposed || !ReferenceEquals(sender, _masterOutput)) return;
+			string reason = e.Exception?.Message ?? "Audio device was removed";
 
-		bool endedNaturally = !_manualStop && _autoMix.CurrentTrack == null;
-		if (!_mixerBus.HasActiveOverlays)
-		{
-			_state = DeckPlaybackState.Stopped;
-		}
-		_manualStop = false;
+			// Avoid spinning if the replacement fails straight away as well.
+			if (DateTime.UtcNow - _lastOutputFailureUtc < TimeSpan.FromSeconds(2)) await Task.Delay(1000).ConfigureAwait(false);
+			_lastOutputFailureUtc = DateTime.UtcNow;
 
+			lock (_outputGate)
+			{
+				if (_disposed || !ReferenceEquals(sender, _masterOutput)) return;
+				if (_autoFallbackToHeadless || _isUsingHeadlessClock)
+				{
+					LogService.Warn("AudioOutput", $"Audio output stopped: {reason}. Continuing on the software clock.");
+					SwapOutputLocked(failoverReason: reason, keepCurrentOnFailure: false);
+					StartOutputLocked();
+					return;
+				}
+				_state = DeckPlaybackState.Stopped;
+			}
+			LogService.Error("AudioOutput", $"Audio output stopped: {reason}. Automatic fallback is turned off.");
+			DispatchUi(() => PlaybackFailed?.Invoke(reason));
+		});
+	}
+
+	/// <summary>Raised on the audio thread when the current track ended and nothing was preloaded.</summary>
+	private void OnAutoMixQueueExhausted()
+	{
 		DispatchUi(() =>
 		{
-			PlaybackUpdated?.Invoke(_state, endedNaturally ? Duration : Position, Duration);
-			if (endedNaturally)
-			{
-				TrackEnded?.Invoke();
-			}
+			// Something else may have been loaded while this was waiting for the UI thread.
+			if (_disposed || _autoMix.CurrentTrack != null) return;
+			_state = DeckPlaybackState.Stopped;
+			PlaybackUpdated?.Invoke(_state, TimeSpan.Zero, TimeSpan.Zero);
+			if (WantsPlayback) TrackEnded?.Invoke();
 		});
 	}
 
@@ -713,6 +800,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		_disposed = true;
 		_uiTimer.Stop();
+		_deviceTimer.Stop();
 		if (OperatingSystem.IsWindows())
 		{
 			try { SystemEvents.SessionSwitch -= OnWindowsSessionSwitch; } catch { }
@@ -720,6 +808,7 @@ public sealed class AudioPlaybackService : IDisposable
 		StopMicTalkOver();
 		StopPfl();
 		_mixerBus.ClearAllOverlays();
+		_outputFeed.Deactivate();
 		lock (_outputGate)
 		{
 			if (_masterOutput != null)

@@ -143,24 +143,35 @@ public sealed class DeckViewModel : ViewModelBase
 
 	public event Action<LibraryItem>? ManualFileLoaded;
 
+	/// <summary>Play was pressed with an empty deck.</summary>
+	public event Action? PlayRequestedWithoutTrack;
+
+	public event Action<string>? Notice;
+
+	private void PlayOrStartNext()
+	{
+		if (_playbackService.HasTrack) _playbackService.Play();
+		else PlayRequestedWithoutTrack?.Invoke();
+	}
+
 	public DeckViewModel(AudioPlaybackService playbackService)
 	{
 		_playbackService = playbackService;
 
 		LoadFileCommand = new RelayCommand(BrowseAndLoadFile);
-		PlayCommand = new RelayCommand(() => _playbackService.Play(), () => IsTrackReady);
+		PlayCommand = new RelayCommand(PlayOrStartNext);
 		PauseCommand = new RelayCommand(() => _playbackService.Pause(), () => IsPlaying);
 		PlayPauseToggleCommand = new RelayCommand(() =>
 		{
 			if (IsPlaying) _playbackService.Pause();
-			else if (IsTrackReady) _playbackService.Play();
-		}, () => IsTrackReady);
-		StopCommand = new RelayCommand(() => _playbackService.Stop(), () => _playbackState != DeckPlaybackState.Stopped);
+			else PlayOrStartNext();
+		});
+		StopCommand = new RelayCommand(() => _playbackService.Stop(), () => _playbackState != DeckPlaybackState.Stopped || _playbackService.WantsPlayback);
 		CueCommand = new RelayCommand(() =>
 		{
 			TimeSpan cueStart = _currentItem != null ? TimeSpan.FromMilliseconds(_currentItem.EffectiveStartCueMs) : TimeSpan.Zero;
-			_playbackService.Seek(cueStart);
 			_playbackService.Pause();
+			_playbackService.Seek(cueStart);
 		}, () => IsTrackReady);
 		EjectCommand = new RelayCommand(Eject, () => IsTrackReady);
 		SeekPercentCommand = new RelayCommand(p =>
@@ -233,6 +244,7 @@ public sealed class DeckViewModel : ViewModelBase
 		AudioProbeResult probe = AudioFileProbeCore.Probe(dialog.FileName);
 		if (!probe.IsPlayable)
 		{
+			Notice?.Invoke($"'{Path.GetFileName(dialog.FileName)}' could not be opened as audio.");
 			return;
 		}
 		var item = new LibraryItem
@@ -251,7 +263,7 @@ public sealed class DeckViewModel : ViewModelBase
 
 	private void Eject()
 	{
-		_playbackService.Stop();
+		_playbackService.Eject();
 		_currentItem = null;
 		TrackPath = string.Empty;
 		TrackTitle = "No track loaded";
@@ -261,6 +273,7 @@ public sealed class DeckViewModel : ViewModelBase
 		TrackBpmText = "—";
 		TrackLoudnessText = "—";
 		AlbumArt = null;
+		_albumArtPath = null;
 		WaveformPeaks = null;
 		IntroSeconds = null;
 		MixOutSeconds = null;
@@ -294,8 +307,19 @@ public sealed class DeckViewModel : ViewModelBase
 		IntroSeconds = item.IntroCueMs.HasValue ? item.IntroCueMs.Value / 1000.0 : null;
 		MixOutSeconds = item.EffectiveMixOutMs > 0 ? item.EffectiveMixOutMs / 1000.0 : null;
 		EndSeconds = item.EffectiveEndCueMs > 0 ? item.EffectiveEndCueMs / 1000.0 : null;
-		AlbumArt = TryExtractAlbumArt(item.FilePath);
+		LoadAlbumArt(item);
 	}
+
+	/// <summary>Reads artwork off the UI thread, so a slow drive cannot freeze the console at a song change.</summary>
+	private async void LoadAlbumArt(LibraryItem item)
+	{
+		if (string.Equals(_albumArtPath, item.FilePath, StringComparison.OrdinalIgnoreCase)) return;
+		_albumArtPath = item.FilePath;
+		AlbumArt = null;
+		BitmapImage? art = await System.Threading.Tasks.Task.Run(() => TryExtractAlbumArt(item.FilePath));
+		if (string.Equals(_albumArtPath, item.FilePath, StringComparison.OrdinalIgnoreCase)) AlbumArt = art;
+	}
+	private string? _albumArtPath;
 
 	private static void EnrichFromTags(LibraryItem item)
 	{

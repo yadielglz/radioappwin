@@ -643,7 +643,7 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 			{
 				if (Directory.Exists(p))
 				{
-					filesToScan.AddRange(SafeEnumerateAudioFiles(p));
+					filesToScan.AddRange(await Task.Run(() => SafeEnumerateAudioFiles(p)));
 				}
 				else if (File.Exists(p) && IsAudioFilePath(p))
 				{
@@ -833,7 +833,8 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 			return;
 		}
 
-		var byPath = Items.ToDictionary(i => NormalizePath(i.FilePath), i => i, StringComparer.OrdinalIgnoreCase);
+		var byPath = Items.GroupBy(i => NormalizePath(i.FilePath), StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 		var resolvedIds = new List<int>();
 		var newItems = new List<LibraryItem>();
 
@@ -1036,6 +1037,13 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 		if (missing.Count == 0)
 		{
 			ImportStatus = "No missing tracks to remove.";
+			return;
+		}
+		if (System.Windows.MessageBox.Show(
+			$"Remove {missing.Count:N0} missing track(s) from the library and all playsets?\n\n" +
+			"If they are on a drive that is only disconnected, choose No and reconnect it first.",
+			"Remove Missing Tracks", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
+		{
 			return;
 		}
 		DeleteItems(missing);
@@ -1244,15 +1252,39 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 
 	private (int Added, int Updated, int Removed, int Invalid) SyncWatchedFolders(IReadOnlyList<string> watchedFolders)
 	{
+		// Only folders that were read to the end count. A drive that dropped out must not look like deleted music.
+		var scanned = new List<string>();
+		var found = new List<string>();
+		foreach (string folder in watchedFolders)
+		{
+			if (AudioFolderScanner.TryScan(folder, out List<string> files, out string error))
+			{
+				scanned.Add(folder);
+				found.AddRange(files.Select(NormalizePath));
+			}
+			else
+			{
+				LogService.Warn("LibrarySync", $"Skipped '{folder}': {error}");
+			}
+		}
+
 		using RadioLibraryContext ctx = _dbFactory.CreateContext();
 		var tracked = ctx.LibraryItems.AsEnumerable()
-			.Where(i => watchedFolders.Any(f => IsPathUnderFolder(i.FilePath, f)))
-			.ToDictionary(i => NormalizePath(i.FilePath), StringComparer.OrdinalIgnoreCase);
+			.Where(i => scanned.Any(f => IsPathUnderFolder(i.FilePath, f)))
+			.GroupBy(i => NormalizePath(i.FilePath), StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-		var onDisk = watchedFolders
-			.SelectMany(SafeEnumerateAudioFiles)
+		var onDisk = found
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToDictionary(p => p, GetSourceModifiedAtUtc, StringComparer.OrdinalIgnoreCase);
+
+		// Losing most of a folder at once is far more often a storage problem than a clean-up.
+		int gone = tracked.Keys.Count(k => !onDisk.ContainsKey(k));
+		bool keepMissing = LibrarySyncPolicy.LooksLikeStorageFailure(tracked.Count, gone);
+		if (keepMissing)
+		{
+			LogService.Warn("LibrarySync", $"{gone} of {tracked.Count} tracks are missing at once; keeping them. Use 'Remove Missing' if this is intended.");
+		}
 
 		int added = 0, updated = 0, removed = 0, invalid = 0;
 		foreach (LibraryItem item in tracked.Values)
@@ -1260,6 +1292,7 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 			string norm = NormalizePath(item.FilePath);
 			if (!onDisk.Remove(norm, out DateTime? modUtc))
 			{
+				if (keepMissing) continue;
 				ctx.LibraryItems.Remove(item);
 				removed++;
 			}
@@ -1498,10 +1531,9 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 	{
 		try
 		{
-			return Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
-				.Where(IsAudioFilePath)
-				.Select(NormalizePath)
-				.ToList();
+			return AudioFolderScanner.TryScan(folderPath, out List<string> files, out _)
+				? files.Select(NormalizePath).ToList()
+				: Array.Empty<string>();
 		}
 		catch
 		{

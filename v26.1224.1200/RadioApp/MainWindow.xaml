@@ -38,6 +38,7 @@
       </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="_Check for Updates from GitHub..." Command="{Binding OpenUpdatesSettingsCommand}" />
+        <MenuItem Header="Open _Play Logs" Command="{Binding OpenPlayLogsCommand}" />
         <MenuItem Header="Open Diagnostics _Logs" Command="{Binding OpenLogsFolderCommand}" />
         <MenuItem Header="_About RadioApp Studio" Click="About_Click" />
       </MenuItem>

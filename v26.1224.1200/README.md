@@ -1,25 +1,47 @@
-# RadioApp Studio — v26.1125.1210 (Windows 10/11 x64)
+# RadioApp Studio v26.1224.1200 (Windows 10/11 x64)
 
-Complete 24/7 Cloud PC-ready broadcast automation, Broadcast Hour Back-Timing & Rotation-Boundary Planner, FM Radio Gapless Transition Engine, Visual 24-Hour Daypart Rotation Manager, Sweeper & Station ID Threshold Editor with strict once-per-hourset enforcement, Playset & Library manager, programmable 8-pad Cartwall, self-elevating Git / GitHub Self-Updater (with Private Repo authentication), and Icecast/SHOUTcast live streaming console for Windows 10 and Windows 11.
+Radio automation for Windows: gapless Auto-DJ, dayparts, sweepers and station IDs, cartwall, mic talk-over, scheduling, and Icecast/SHOUTcast streaming.
 
-## New in v26.1125.1210
+This release continues the C# line from v26.1125.1210. Its goal is that the station stays on air by itself. Settings and library carry over.
 
-1. **Broadcast Hour Back-Timing (`XX:59:59` Fill) & Zero Old-Rotation Spillover**:
-   - **Smart Best-Fit & 2-Track Lookahead (`RotationService`)**: When approaching `:59:59` (`<= 9.5` minutes remaining), Auto-DJ selects track durations to land cleanly right at `:59:59`. When a rotation change occurs at top of hour (e.g. `12:00`), `strictNoHourSpillover` stops adding old-rotation songs once no track fits before `12:00` so old-rotation songs **never** play past the rotation change.
-   - **Next-Hour Lead-In Pre-Queuing**: Once the current hour is filled cleanly to `59:59`, Auto-DJ pre-queues lead-in tracks from the **next hour's rotation** (`12:00`) right behind the boundary, and `MaintainAutoDjHour()` preserves those pre-queued next-rotation tracks and the top-of-hour Station ID when `12:00:00` arrives.
-2. **Exact Rotation-Handoff & Anti-Early Top-of-Hour Station ID Placement**:
-   - **Rotation Boundary Priority**: When rotation changes at `12:00`, the `12:00` Station ID is placed strictly at the handoff between the last `11:00` song and the first `12:00` song — never early at `11:58` with `11:00` songs still playing past `12:00`.
-   - **Post-`59:59` Belongs to Next Hourset**: If a final track finishes slightly past `59:59` (e.g. `12:00:30`–`12:02:00`), the Station ID plays right after it as the opener of the `12:00` hourset (strictly once per hourset). Tightened default early tolerance (`RadioIdToleranceBeforeMinutes = 1`) prevents premature `:55–:58` firing.
+## New in v26.1224.1200
 
-## Build & Test
+**Staying on air**
+- A damaged file ends that song only. Before, a decoder error could stop all output for good.
+- Songs that will not open are skipped, instead of playback stopping at the first one.
+- The dead-air watchdog also recovers a deck that has died, a frozen sound card, and an empty library at boot. It leaves a deliberate Stop or Pause alone.
+- The emergency fallback playset now really starts when it is needed.
+- After a sound card failure the app returns to the card by itself. Repeated failures are retried less often.
+- Sound devices are remembered by name, so replugging USB gear does not move the station to another output.
+- On startup, playback begins before the music folders are scanned.
+- Errors show in the status line. No dialog waits for a click.
+- Only one copy of the app can run at a time.
+
+**Protecting the library**
+- A network drive that drops out no longer deletes its songs from the library and playsets.
+- The library is backed up daily (7 kept). A damaged database is restored from the newest good backup.
+
+**Also new**
+- Daily play log (CSV) of songs, carts, sweepers and IDs: Help > Open Play Logs.
+- "Test connection" checks the stream password and mount, not just that the server answers.
+- Accented titles are sent to Icecast as UTF-8.
+- The now-playing title is correct after picking a song by hand.
+- Play works with an empty deck: it starts the queue.
+- Runs on .NET 10 (support for .NET 8 ended in November 2026).
+
+## Known limits
+
+- If a network share hangs while a song is playing, listeners hear silence until Windows gives up on the read. Keeping music on a local disk avoids this.
+- With automatic fallback to the software clock turned off, a lost sound card stops playback.
+
+## Build and test
 
 ```powershell
-# Run full unit test suite
-dotnet test v26.1125.1210\RadioApp.Tests\RadioApp.Tests.csproj -c Release
+dotnet test v26.1224.1200\RadioApp.Tests\RadioApp.Tests.csproj -c Release
+v26.1224.1200\Installer\build-installer.cmd
 
-# Build full solution
-dotnet build v26.1125.1210\RadioApp.sln -c Release
-
-# Publish self-contained Windows 10/11 x64 binary & MSI installer
-v26.1125.1210\Installer\build-installer.cmd
+# Runs the published app for about two minutes in a separate data folder
+v26.1224.1200\tools\smoke-test.ps1 -Exe v26.1224.1200\publish\RadioApp.exe
 ```
+
+Set `RADIOAPP_DATA_DIR` to run the app against a different data folder.

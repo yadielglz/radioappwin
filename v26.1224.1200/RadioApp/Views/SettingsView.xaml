@@ -798,6 +798,11 @@
                 <TextBox Width="58" Text="{Binding SilenceWatchdogThresholdDb, Mode=TwoWay}" Margin="0 0 14 0" />
               </WrapPanel>
 
+              <WrapPanel Margin="0 0 0 10">
+                <CheckBox Content="Keep a daily play log (CSV) of songs, carts, sweepers and IDs" IsChecked="{Binding PlayLogEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0 0 12 0" />
+                <Button Content="Open Play Logs" Command="{Binding OpenPlayLogsCommand}" />
+              </WrapPanel>
+
               <CheckBox Content="Write current track to local text file (OBS, RDS, stream overlays)" IsChecked="{Binding NowPlayingFileExportEnabled, Mode=TwoWay}" Margin="0 0 0 8" />
               <Grid Margin="0 0 0 8">
                 <Grid.ColumnDefinitions>

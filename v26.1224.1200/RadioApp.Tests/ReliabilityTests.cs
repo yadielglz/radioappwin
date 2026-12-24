@@ -319,6 +319,66 @@ public sealed class ReliabilityTests : IDisposable
 		Assert.Equal("2026-12-24 08:05:00,'=SUM(A1),\"Canción, \"\"Vol 1\"\"\",,Music,200,Deck,c.mp3", lines[1]);
 	}
 
+	[Theory]
+	[InlineData(500, 500, true)]
+	[InlineData(500, 260, true)]
+	[InlineData(500, 40, false)]
+	[InlineData(6, 6, false)]
+	public void LibrarySync_KeepsTracksWhenMostVanishAtOnce(int tracked, int missing, bool keep) =>
+		Assert.Equal(keep, LibrarySyncPolicy.LooksLikeStorageFailure(tracked, missing));
+
+	// ---- output switching ----
+
+	private sealed class CountingSource : IWaveProvider
+	{
+		public readonly ManualResetEventSlim Entered = new ManualResetEventSlim();
+		public ManualResetEventSlim? Block;
+		public WaveFormat WaveFormat { get; } = new WaveFormat(44100, 16, 2);
+		public int Read(byte[] buffer, int offset, int count)
+		{
+			Entered.Set();
+			Block?.Wait(5000);
+			Array.Fill(buffer, (byte)7, offset, count);
+			return count;
+		}
+	}
+
+	[Fact]
+	public void OutputFeed_OnlyTheActiveDeviceGetsAudio()
+	{
+		var feed = new SwitchableOutputFeed(new CountingSource());
+		IWaveProvider a = feed.CreateTap(), b = feed.CreateTap();
+		var buf = new byte[100];
+		feed.Activate(a);
+		Assert.Equal(100, a.Read(buf, 0, 100));
+		Assert.Equal(0, b.Read(buf, 0, 100));
+		feed.Activate(b);
+		Assert.Equal(0, a.Read(buf, 0, 100));
+		Assert.Equal(100, b.Read(buf, 0, 100));
+	}
+
+	[Fact]
+	public async Task OutputFeed_GivesSilenceWhileTheChainIsBlocked()
+	{
+		var source = new CountingSource { Block = new ManualResetEventSlim() };
+		var feed = new SwitchableOutputFeed(source, waitMs: 20);
+		IWaveProvider old = feed.CreateTap(), replacement = feed.CreateTap();
+		feed.Activate(old);
+		Task stuck = Task.Run(() => old.Read(new byte[100], 0, 100));
+		Assert.True(source.Entered.Wait(3000));
+
+		feed.Activate(replacement);
+		var buf = new byte[100];
+		Array.Fill(buf, (byte)9);
+		Assert.Equal(100, replacement.Read(buf, 0, 100));
+		Assert.All(buf, x => Assert.Equal(0, x));
+
+		source.Block.Set();
+		await stuck.WaitAsync(TimeSpan.FromSeconds(3));
+		Assert.Equal(100, replacement.Read(buf, 0, 100));
+		Assert.Equal(7, buf[0]);
+	}
+
 	// ---- streaming, against a local fake server ----
 
 	private static async Task<string> FakeServer(TcpListener listener, string reply, Func<TcpClient, Task>? then = null)

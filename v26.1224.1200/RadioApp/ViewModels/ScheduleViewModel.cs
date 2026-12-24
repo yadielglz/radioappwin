@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using RadioApp.Data;
 using RadioApp.Helpers;
 using RadioApp.Models;
+using RadioApp.Services;
 using RadioApp.Views;
 
 namespace RadioApp.ViewModels;
@@ -81,6 +82,19 @@ public sealed class ScheduleViewModel : ViewModelBase, IDisposable
 
 	private void OnTimerTick(object? sender, EventArgs e)
 	{
+		try
+		{
+			CheckDueEvents();
+		}
+		catch (Exception ex)
+		{
+			// Runs every 15 seconds; a locked database or bad entry must not stop the next check.
+			LogService.Error("Schedule", "Schedule check failed", ex);
+		}
+	}
+
+	private void CheckDueEvents()
+	{
 		DateTime now = DateTime.Now;
 		List<ScheduleItem> dueEvents = new List<ScheduleItem>();
 		bool changed = false;
@@ -112,7 +126,14 @@ public sealed class ScheduleViewModel : ViewModelBase, IDisposable
 
 		foreach (ScheduleItem due in dueEvents)
 		{
-			ScheduleDue?.Invoke(due);
+			try
+			{
+				ScheduleDue?.Invoke(due);
+			}
+			catch (Exception ex)
+			{
+				LogService.Error("Schedule", $"Scheduled event '{due.Title}' failed", ex);
+			}
 		}
 
 		// Only refresh UI grid when state actually changed (preserves user selection & scroll position!)
