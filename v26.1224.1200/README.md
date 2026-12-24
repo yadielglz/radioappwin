@@ -9,6 +9,9 @@ This release continues the C# line from v26.1125.1210. Its goal is that the stat
 **Staying on air**
 - A damaged file ends that song only. Before, a decoder error could stop all output for good.
 - Songs that will not open are skipped, instead of playback stopping at the first one.
+- Auto-DJ no longer fills the queue with one song back to back when a rotation has fewer songs than the queue holds.
+- Damaged or missing files are left out of the rotation for a while instead of being picked again and again.
+- If the music drive disappears, the emergency fallback playset starts at once. Set one under Settings with songs on a local disk; without it, a missing drive means silence.
 - If the app crashes or freezes, a small guard process restarts it, and it resumes playing and streaming. File > Exit ends both. (Settings: "Restart RadioApp and resume playing".)
 - The watchdog no longer skips good songs when the screen is slow to draw, as it can be on a Cloud PC or over RDP. It used to read the song position from the screen.
 - A network drive that stops answering delays a song change by about 3 seconds at most, instead of freezing the app.
