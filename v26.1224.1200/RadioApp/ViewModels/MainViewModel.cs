@@ -1232,6 +1232,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		if (Queue.Count > 0)
 		{
 			PlayNextFromQueue();
+			// None of the next songs would load: go to the fallback playset now, not after the dead-air timeout.
+			if (_audioService.State != DeckPlaybackState.Playing) RecoverPlayback();
 		}
 		else if (AutoScheduleEnabled)
 		{
@@ -1422,7 +1424,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		if (DateTime.UtcNow < _nextRecoveryUtc) return;
 		if (!RecoverPlayback())
 		{
-			_nextRecoveryUtc = DateTime.UtcNow.AddSeconds(20);
+			_nextRecoveryUtc = DateTime.UtcNow.AddSeconds(5);
 			ActivityStatus = "Dead air and nothing playable. Check the music folder, queue and fallback playset.";
 		}
 	}
@@ -1431,7 +1433,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	private bool RecoverPlayback()
 	{
 		string? before = _audioService.CurrentFilePath;
-		bool Moved() => ProgramPlayer.IsPlaying && !string.Equals(before, _audioService.CurrentFilePath, StringComparison.OrdinalIgnoreCase);
+		bool wasPlaying = ProgramPlayer.IsPlaying;
+		bool Moved() => ProgramPlayer.IsPlaying && (!wasPlaying || !string.Equals(before, _audioService.CurrentFilePath, StringComparison.OrdinalIgnoreCase));
 
 		if (Queue.Count > 0)
 		{

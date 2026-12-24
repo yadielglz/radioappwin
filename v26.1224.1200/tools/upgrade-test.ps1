@@ -31,10 +31,10 @@ RunBriefly 15
 if (Get-Process RadioApp -ErrorAction SilentlyContinue) { Stop-Process -Name RadioApp -Force; Start-Sleep 2 }
 
 # Give the old version something worth keeping.
-$settings = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json
-$settings.StreamStationName = 'Upgrade Test FM'
-$settings.CloseToTray = $false
-$settings | ConvertTo-Json -Depth 20 | Set-Content "$data\settings.json" -Encoding utf8
+# (It writes settings.json only after the first change, so the file may not exist yet.)
+'{ "StreamStationName": "Upgrade Test FM", "CloseToTray": false, "AutoConnectStreamOnStartup": false }' | Set-Content "$data\settings.json" -Encoding utf8
+if (-not (Test-Path "$data\radioapp.db")) { throw 'The old version did not create a library' }
+RunBriefly 10
 
 Msi '/i' $NewMsi
 "new version installed: $(Version)"

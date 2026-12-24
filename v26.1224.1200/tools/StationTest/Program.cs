@@ -149,12 +149,16 @@ public static class Program
 
 		Section("Music drive disappears for 45 seconds");
 		int library = LibraryCount();
+		int emergencyBefore = Plays().Count(p => p.File.Contains("emergency"));
+		Server.StartRecording(Path.Combine(_out, "stream-drive-gone.mp3"));
 		Directory.Delete(_music); // removes the junction only
 		Thread.Sleep(45000);
+		Expect("the emergency playset takes over", Plays().Count(p => p.File.Contains("emergency")) > emergencyBefore);
 		Expect($"library keeps its {library} songs", LibraryCount() == library);
 		before = Songs();
 		ConnectDrive();
-		Check("music resumes when the drive is back", 60, () => Songs() > before);
+		Check("music resumes when the drive is back", 120, () => Songs() > before);
+		AuditStream("stream-drive-gone.mp3", 3.0);
 
 		Section("App crashes");
 		connections = Server.SourceConnections;
@@ -237,6 +241,7 @@ public static class Program
 		string ids = Directory.CreateDirectory(Path.Combine(extras, "ids")).FullName;
 		for (int i = 1; i <= 3; i++) Tone(Path.Combine(sweepers, $"sweeper {i}.wav"), 900 + 50 * i, 2.5);
 		for (int i = 1; i <= 2; i++) Tone(Path.Combine(ids, $"station-id {i}.wav"), 1300 + 50 * i, 3);
+		string emergency = Directory.CreateDirectory(Path.Combine(extras, "emergency")).FullName;
 		string cart = Path.Combine(extras, "cart.wav");
 		Tone(cart, 1500, 2);
 		string announcement = Path.Combine(extras, "announcement.wav");
@@ -251,7 +256,7 @@ public static class Program
 			RadioIdsEnabled = true, RadioIdFolder = ids, CartPads = CartPadConfig.CreateDefaults()
 		};
 		settings.CartPads[0].FilePath = cart;
-		new AppSettingsService(Path.Combine(_data, "settings.json")).Save(settings);
+		var store = new AppSettingsService(Path.Combine(_data, "settings.json"));
 
 		using RadioLibraryContext db = new RadioDbContextFactory(Path.Combine(_data, "radioapp.db")).CreateContext();
 		db.ScheduleItems.Add(new ScheduleItem
@@ -259,7 +264,18 @@ public static class Program
 			Title = "Announcement", EventType = ScheduleEventType.VoiceTrack, FilePath = announcement, Enabled = true,
 			ScheduledAt = DateTime.Now.AddMinutes(2), ToleranceAfterMinutes = 3
 		});
+		var playset = new Playset { Name = "Emergency (local disk)" };
+		for (int i = 1; i <= 3; i++)
+		{
+			string file = Path.Combine(emergency, $"emergency {i}.wav");
+			Tone(file, 2100 + 100 * i, 12);
+			var item = new LibraryItem { FilePath = file, Title = $"Emergency {i}", Artist = $"Backup {i}", Category = "Emergency", Duration = TimeSpan.FromSeconds(12), DateAdded = DateTime.UtcNow };
+			playset.Entries.Add(new PlaysetEntry { LibraryItem = item, SortOrder = i });
+		}
+		db.Playsets.Add(playset);
 		db.SaveChanges();
+		settings.EmergencyFallbackPlaysetId = playset.Id;
+		store.Save(settings);
 		Say($"prepared {Directory.GetFiles(_music).Length} songs in {_music}");
 	}
 

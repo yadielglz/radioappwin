@@ -264,15 +264,17 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 		catch (Exception ex)
 		{
-			item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
+			item.RetryAfterUtc = DateTime.UtcNow + (ex is FileNotFoundException ? MissingRest : DamagedRest);
 			LogService.Warn("Playback", $"Failed to load '{item.FilePath}': {ex.Message}");
 			PlaybackFailed?.Invoke(ex.Message);
 			return false;
 		}
 	}
 
-	/// <summary>How long Auto-DJ avoids a file that would not load, unless nothing else is left.</summary>
-	private static readonly TimeSpan UnplayableRest = TimeSpan.FromMinutes(10);
+	// How long Auto-DJ avoids a file that would not load, unless nothing else is left. A missing file
+	// may just be a drive that comes back.
+	private static readonly TimeSpan MissingRest = TimeSpan.FromMinutes(1);
+	private static readonly TimeSpan DamagedRest = TimeSpan.FromMinutes(10);
 
 	public bool PreloadNext(LibraryItem item)
 	{
@@ -280,7 +282,7 @@ public sealed class AudioPlaybackService : IDisposable
 		{
 			if (!MediaReachability.Shared.IsReachable(item.FilePath))
 			{
-				item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
+				item.RetryAfterUtc = DateTime.UtcNow + MissingRest;
 				return false;
 			}
 			ManagedTrackStream nextStream = CreateManagedTrackStream(item);
@@ -290,7 +292,7 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 		catch (Exception ex)
 		{
-			item.RetryAfterUtc = DateTime.UtcNow + UnplayableRest;
+			item.RetryAfterUtc = DateTime.UtcNow + DamagedRest;
 			LogService.Warn("Playback", $"Could not preload '{item.Title}': {ex.Message}");
 			return false;
 		}
