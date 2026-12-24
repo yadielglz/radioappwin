@@ -1110,7 +1110,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			Queue.RemoveAt(0);
 			_autoDjQueuedItems.Remove(candidate.Item);
 			if (PlayLibraryItem(candidate.Item, smoothCrossfadeIfPlaying: ProgramPlayer.IsPlaying)) started = candidate;
-			else skipped++;
+			else
+			{
+				skipped++;
+				DropSweeperAfterSweeper();
+			}
 		}
 
 		EnsureAutoDjQueue();
@@ -1597,6 +1601,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		return Queue[0].Item;
 	}
 
+	/// <summary>With the song between them gone, two automatic sweepers would air in a row. A new one is planned later.</summary>
+	private void DropSweeperAfterSweeper()
+	{
+		if (!IsSweeper(_currentProgramItem)) return;
+		while (Queue.Count > 0 && Queue[0].IsAutoProjectedImaging && (Queue[0].IsSweeperCue || Queue[0].IsSweeperOverlayCue))
+		{
+			Queue.RemoveAt(0);
+		}
+	}
+
+	private bool IsSweeper(LibraryItem? item) =>
+		item != null && ImagingPolicyService.MatchesFolderOrCategory(item, SweeperFolder, ImagingPolicyService.ParseCategoryList(SweeperCategoryNames, "Sweeper", "Sweep", "Jingle"));
+
 	private void RefreshGaplessPreload(bool forceReload = false)
 	{
 		LibraryItem? next = GetNextPlayableDeckItem(out _);
@@ -1614,8 +1631,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			// Songs the operator queued stay visible.
 			for (int tries = 0; !ready && tries < 5 && next != null && _autoDjQueuedItems.Remove(next); tries++)
 			{
-				GetNextPlayableDeckItem(out int badIndex);
-				Queue.RemoveAt(badIndex);
+				for (int i = Queue.Count - 1; i >= 0; i--)
+				{
+					if (ReferenceEquals(Queue[i].Item, next)) Queue.RemoveAt(i);
+				}
+				DropSweeperAfterSweeper();
 				next = GetNextPlayableDeckItem(out _);
 				ready = next != null && _audioService.PreloadNext(next);
 			}
@@ -2098,7 +2118,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 		if (ImagingPolicyService.IsImagingOrCommercial(item, _settings))
 		{
-			if (ImagingPolicyService.MatchesFolderOrCategory(item, SweeperFolder, ImagingPolicyService.ParseCategoryList(SweeperCategoryNames, "Sweeper", "Sweep", "Jingle")))
+			if (IsSweeper(item))
 			{
 				_songsSinceSweeper = 0;
 				_lastSweeperPlayedUtc = DateTime.UtcNow;
