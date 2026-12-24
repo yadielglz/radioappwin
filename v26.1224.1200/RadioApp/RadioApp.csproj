@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -12,9 +12,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <ApplicationIcon>Assets\RadioAppIcon.ico</ApplicationIcon>
-    <Version>26.1125.1210</Version>
-    <AssemblyVersion>26.1125.1210.0</AssemblyVersion>
-    <FileVersion>26.1125.1210.0</FileVersion>
+    <Version>26.1224.1200</Version>
+    <AssemblyVersion>26.1224.1200.0</AssemblyVersion>
+    <FileVersion>26.1224.1200.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

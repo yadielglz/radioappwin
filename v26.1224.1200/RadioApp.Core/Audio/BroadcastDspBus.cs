@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using NAudio.Wave;
+using RadioApp.Services;
 
 namespace RadioApp.Audio;
 
@@ -20,6 +21,8 @@ public readonly record struct AudioTelemetrySnapshot(
 public sealed class OverlayChannel : IDisposable
 {
 	private readonly IDisposable? _owner;
+	private readonly object _ioGate = new object();
+	private bool _disposed;
 	public string Key { get; }
 	public ISampleProvider Provider { get; }
 	public float Gain { get; set; }
@@ -36,7 +39,33 @@ public sealed class OverlayChannel : IDisposable
 		_owner = owner;
 	}
 
-	public void Dispose() => _owner?.Dispose();
+	/// <summary>Reads audio, treating a decoder error or a closed channel as end of clip.</summary>
+	public int Read(float[] buffer, int offset, int count)
+	{
+		lock (_ioGate)
+		{
+			if (_disposed) return 0;
+			try
+			{
+				return Provider.Read(buffer, offset, count);
+			}
+			catch (Exception ex)
+			{
+				LogService.Error("Overlay", $"Overlay '{Key}' failed and was dropped", ex);
+				return 0;
+			}
+		}
+	}
+
+	public void Dispose()
+	{
+		lock (_ioGate)
+		{
+			if (_disposed) return;
+			_disposed = true;
+			_owner?.Dispose();
+		}
+	}
 }
 
 /// <summary>
@@ -56,6 +85,23 @@ public sealed class BroadcastMixerBus : ISampleProvider
 	private float _currentDuckGain = 1.0f;
 	private volatile bool _manualMicDuckActive;
 	private float _manualMicDuckTarget = 0.25f;
+	private volatile bool _programActive = true;
+
+	/// <summary>
+	/// When false the program deck is not read, so pausing or stopping the deck never needs the audio
+	/// device to stop, and a cart fired while paused does not restart the music.
+	/// </summary>
+	public bool ProgramActive
+	{
+		get => _programActive;
+		set => _programActive = value;
+	}
+
+	/// <summary>
+	/// When true, Read always returns a full block (padded with silence). The output device then runs
+	/// continuously, and any stop we did not ask for is a genuine device failure.
+	/// </summary>
+	public bool ContinuousOutput { get; set; }
 
 	public WaveFormat WaveFormat => _programSource.WaveFormat;
 
@@ -118,7 +164,7 @@ public sealed class BroadcastMixerBus : ISampleProvider
 
 	public int Read(float[] buffer, int offset, int count)
 	{
-		int programRead = _programSource.Read(buffer, offset, count);
+		int programRead = _programActive ? _programSource.Read(buffer, offset, count) : 0;
 
 		// Determine if any overlays are active; if program stopped/paused, still allow overlays to play!
 		List<OverlayChannel>? activeSnapshot = null;
@@ -130,13 +176,13 @@ public sealed class BroadcastMixerBus : ISampleProvider
 			}
 		}
 
-		if (programRead == 0 && activeSnapshot == null)
+		if (programRead == 0 && activeSnapshot == null && !ContinuousOutput)
 		{
 			return 0;
 		}
 
 		int outputSamples = programRead;
-		if (activeSnapshot != null && programRead < count)
+		if ((activeSnapshot != null || ContinuousOutput) && programRead < count)
 		{
 			Array.Clear(buffer, offset + programRead, count - programRead);
 			outputSamples = count;
@@ -161,7 +207,7 @@ public sealed class BroadcastMixerBus : ISampleProvider
 			{
 				OverlayChannel ch = activeSnapshot[idx];
 				int sliceOffset = idx * outputSamples;
-				int read = ch.Provider.Read(_overlayBuf, sliceOffset, outputSamples);
+				int read = ch.Read(_overlayBuf, sliceOffset, outputSamples);
 				mixedOverlays.Add((ch, read));
 
 				if (ch.DuckProgram && read > 0)
@@ -291,8 +337,13 @@ public sealed class MasterDspProcessor : ISampleProvider
 		lock (_telemetryGate)
 		{
 			_consecutiveSilenceSeconds = 0.0;
+			_latestTelemetry = _latestTelemetry with { ConsecutiveSilenceSeconds = 0.0 };
 		}
 	}
+
+	/// <summary>Total frames pulled by the output device. If this stops moving, the device has stalled.</summary>
+	public long TotalFramesRendered => System.Threading.Interlocked.Read(ref _totalFramesRendered);
+	private long _totalFramesRendered;
 
 	public int Read(float[] buffer, int offset, int count)
 	{
@@ -376,14 +427,7 @@ public sealed class MasterDspProcessor : ISampleProvider
 		double rmsCombinedDb = AudioTrackAnalyzer.LinearToDb(Math.Max(rmsL, rmsR));
 		double blockSec = frames / (double)SampleRate;
 
-		if (rmsCombinedDb < _silenceThresholdDb)
-		{
-			_consecutiveSilenceSeconds += blockSec;
-		}
-		else
-		{
-			_consecutiveSilenceSeconds = 0.0;
-		}
+		System.Threading.Interlocked.Add(ref _totalFramesRendered, frames);
 
 		double momentaryLufs = _momentaryPower > 1e-10
 			? Math.Clamp(-0.691 + 10.0 * Math.Log10(_momentaryPower), -70.0, 0.0)
@@ -393,6 +437,7 @@ public sealed class MasterDspProcessor : ISampleProvider
 
 		lock (_telemetryGate)
 		{
+			_consecutiveSilenceSeconds = rmsCombinedDb < _silenceThresholdDb ? _consecutiveSilenceSeconds + blockSec : 0.0;
 			_latestTelemetry = new AudioTelemetrySnapshot(
 				AudioTrackAnalyzer.LinearToDb(peakL),
 				AudioTrackAnalyzer.LinearToDb(peakR),

@@ -29,9 +29,7 @@ public class AppSettingsService
 		}
 		else
 		{
-			string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RadioApp");
-			Directory.CreateDirectory(folder);
-			_settingsPath = Path.Combine(folder, "settings.json");
+			_settingsPath = Path.Combine(AppPaths.DataFolder, "settings.json");
 		}
 	}
 

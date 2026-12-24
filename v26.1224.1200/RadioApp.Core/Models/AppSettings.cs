@@ -96,14 +96,18 @@ public class AppSettings
 	public int TopOfHourTargetMinute { get; set; }
 
 	// Metadata Export
+	public bool PlayLogEnabled { get; set; } = true;
 	public bool NowPlayingFileExportEnabled { get; set; } = true;
 	public string NowPlayingFilePath { get; set; } = string.Empty;
 	public string NowPlayingFormat { get; set; } = "{artist} - {title}";
 
 	// Audio Devices, Routing & Broadcast DSP
 	public int OutputDeviceNumber { get; set; } = -1;
+	public string OutputDeviceName { get; set; } = string.Empty;
 	public int PflOutputDeviceNumber { get; set; } = -1;
+	public string PflOutputDeviceName { get; set; } = string.Empty;
 	public int InputDeviceNumber { get; set; } = -1;
+	public string InputDeviceName { get; set; } = string.Empty;
 	public double LocalMonitorVolume { get; set; } = 0.85;
 	public bool LocalMonitorMuted { get; set; }
 	public double BroadcastMasterGainDb { get; set; }

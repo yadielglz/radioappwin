@@ -203,7 +203,7 @@ public class CloudAndUpdaterTests
 		Assert.True(settings.ElevateProcessPriority);
 		Assert.True(settings.AutoCheckForUpdatesOnStartup);
 		Assert.Equal(AppVersionInfo.DefaultGitHubRepository, settings.GitUpdateRepository);
-		Assert.Equal("26.1125.1210", AppVersionInfo.Version);
+		Assert.Equal("26.1224.1200", AppVersionInfo.Version);
 		Assert.Equal(TransitionMode.RadioGapless, settings.TransitionMode);
 		Assert.Equal(1, settings.RadioIdToleranceBeforeMinutes);
 	}

@@ -1,6 +1,9 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using NAudio.Wave;
 using RadioApp.Models;
+using RadioApp.Services;
 
 namespace RadioApp.Audio;
 
@@ -11,7 +14,13 @@ public sealed class ManagedTrackStream : IDisposable
 {
 	private readonly IDisposable? _ownerDisposable;
 	private readonly Action<TimeSpan>? _seekAction;
+	private readonly object _ioGate = new object();
 	private long _framesRead;
+	private volatile bool _disposed;
+	private int _ownerReleased;
+
+	/// <summary>True when the decoder threw mid-track. The engine treats the track as finished and moves on.</summary>
+	public bool Faulted { get; private set; }
 
 	public TrackCueSnapshot Cue { get; }
 	public ISampleProvider SampleProvider { get; }
@@ -36,25 +45,76 @@ public sealed class ManagedTrackStream : IDisposable
 
 	public int ReadFrames(float[] buffer, int offset, int samplesCount)
 	{
-		int read = Stretcher.Read(buffer, offset, samplesCount);
-		if (read > 0)
+		lock (_ioGate)
 		{
-			_framesRead += (long)Math.Round((read / 2.0) * Stretcher.Tempo);
+			if (_disposed || Faulted) return 0;
+			try
+			{
+				int read = Stretcher.Read(buffer, offset, samplesCount);
+				if (read > 0)
+				{
+					_framesRead += (long)Math.Round((read / 2.0) * Stretcher.Tempo);
+				}
+				return read;
+			}
+			catch (Exception ex)
+			{
+				// A damaged file must end this track only. If the exception escaped it would kill the
+				// audio output (and then the fallback clock) and take the whole station off air.
+				Faulted = true;
+				LogService.Error("Playback", $"Decoder failed at {Position:mm\\:ss} in '{Cue.FilePath}'; moving on to the next track", ex);
+				return 0;
+			}
 		}
-		return read;
 	}
 
 	public void Seek(TimeSpan position)
 	{
 		TimeSpan clamped = position < TimeSpan.Zero ? TimeSpan.Zero : (position > Duration ? Duration : position);
-		_seekAction?.Invoke(clamped);
-		_framesRead = (long)Math.Round(clamped.TotalSeconds * SampleProvider.WaveFormat.SampleRate);
-		Stretcher.Clear();
+		// Never wait forever on a read that is stuck on a dead network share.
+		if (!Monitor.TryEnter(_ioGate, 500)) return;
+		try
+		{
+			if (_disposed || Faulted) return;
+			_seekAction?.Invoke(clamped);
+			_framesRead = (long)Math.Round(clamped.TotalSeconds * SampleProvider.WaveFormat.SampleRate);
+			Stretcher.Clear();
+		}
+		catch (Exception ex)
+		{
+			Faulted = true;
+			LogService.Error("Playback", $"Seek failed in '{Cue.FilePath}'", ex);
+		}
+		finally
+		{
+			Monitor.Exit(_ioGate);
+		}
 	}
 
+	/// <summary>
+	/// Never closes the file underneath a read in progress and never blocks the caller:
+	/// if the audio thread is mid-read, the file is closed as soon as that read returns.
+	/// </summary>
 	public void Dispose()
 	{
-		_ownerDisposable?.Dispose();
+		_disposed = true;
+		if (Monitor.TryEnter(_ioGate))
+		{
+			try { ReleaseOwner(); }
+			finally { Monitor.Exit(_ioGate); }
+			return;
+		}
+		Task.Run(() =>
+		{
+			lock (_ioGate) { ReleaseOwner(); }
+		});
+	}
+
+	private void ReleaseOwner()
+	{
+		if (Interlocked.Exchange(ref _ownerReleased, 1) != 0) return;
+		try { _ownerDisposable?.Dispose(); }
+		catch (Exception ex) { LogService.Warn("Playback", $"Closing '{Cue.FilePath}' failed: {ex.Message}"); }
 	}
 }
 
@@ -222,20 +282,16 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 			BeginTransitionLocked(manualPlan, out startedPath, out startedPlan);
 		}
 
-		if (startedPath != null)
-		{
-			PreloadedTrackStarted?.Invoke(startedPath, startedPlan);
-			return true;
-		}
-		return false;
+		if (startedPath == null) return false;
+
+		// An explicitly supplied track is not the preloaded one; its caller already knows what it started.
+		if (explicitNext == null) PreloadedTrackStarted?.Invoke(startedPath, startedPlan);
+		return true;
 	}
 
 	public void SeekCurrent(TimeSpan position)
 	{
-		lock (_gate)
-		{
-			_current?.Seek(position);
-		}
+		CurrentTrack?.Seek(position);
 	}
 
 	public void Reset()
@@ -282,10 +338,7 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 			if (fading)
 			{
 				int mixed = ReadActiveTransition(buffer, offset + totalRead, count - totalRead);
-				if (mixed <= 0)
-				{
-					break;
-				}
+				// 0 means the fade just finished (or was replaced); loop round and read the current track.
 				totalRead += mixed;
 				continue;
 			}
@@ -321,7 +374,7 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 				// Respect explicit EndCue / AutoCueOut when no next track is preloaded
 				if (planned == null && current.Position >= current.Cue.EffectiveEnd)
 				{
-					if (!AdvanceWithoutCrossfade())
+					if (!AdvanceWithoutCrossfade(current))
 					{
 						break;
 					}
@@ -329,7 +382,7 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 			}
 			else
 			{
-				if (!AdvanceWithoutCrossfade())
+				if (!AdvanceWithoutCrossfade(current))
 				{
 					break;
 				}
@@ -541,6 +594,9 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 		bool finished = framesRead == 0 || completed + framesRead >= total;
 		lock (_gate)
 		{
+			// A new transition may have started while this block was being decoded; leave its state alone.
+			if (!ReferenceEquals(_outgoingFading, outgoing)) return framesRead * Channels;
+
 			if (finished)
 			{
 				_outgoingFading?.Dispose();
@@ -591,12 +647,15 @@ public sealed class AutoMixSampleProvider : ISampleProvider
 		}
 	}
 
-	private bool AdvanceWithoutCrossfade()
+	private bool AdvanceWithoutCrossfade(ManagedTrackStream expected)
 	{
 		ManagedTrackStream? previous;
 		ManagedTrackStream? next;
 		lock (_gate)
 		{
+			// Another thread already replaced this track while we were reading its last block.
+			if (!ReferenceEquals(_current, expected)) return _current != null;
+
 			previous = _current;
 			next = _next;
 			_current = next;

@@ -4,8 +4,8 @@ namespace RadioApp.Models;
 
 public static class AppVersionInfo
 {
-	public const string Version = "26.1125.1210";
-	public const string DisplayTitle = "RadioApp Studio — v26.1125.1210";
+	public const string Version = "26.1224.1200";
+	public const string DisplayTitle = "RadioApp Studio — v26.1224.1200";
 	public const string ProductName = "RadioApp Studio";
 	public const string Manufacturer = "Glz Technical Services | Glz Tech";
 	public const string DefaultGitHubRepository = "yadielglz/radioappwin";

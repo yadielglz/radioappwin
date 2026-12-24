@@ -65,6 +65,10 @@ public class StreamingService : IDisposable
 		Timeout = TimeSpan.FromSeconds(5.0)
 	};
 
+	/// <summary>How long the encoder waits for program audio before sending silence to keep listeners connected.</summary>
+	private const int SilenceAfterMs = 400;
+
+	private readonly object _connectionGate = new object();
 	private TcpClient? _client;
 	private Stream? _networkStream;
 	private StreamConfig? _config;
@@ -135,9 +139,10 @@ public class StreamingService : IDisposable
 	}
 
 	/// <summary>
-	/// Diagnostic probe: tests TCP reachability and server handshake without disrupting an active broadcast.
+	/// Diagnostic probe. With <paramref name="verifyLogin"/> it signs in as a source for a moment and hangs up,
+	/// so a wrong password or mount fails here and not on air. Leave it false while the stream is live.
 	/// </summary>
-	public static async Task<(bool Ok, string Message)> TestConnectionAsync(StreamConfig config)
+	public static async Task<(bool Ok, string Message)> TestConnectionAsync(StreamConfig config, bool verifyLogin = true)
 	{
 		try
 		{
@@ -145,7 +150,30 @@ public class StreamingService : IDisposable
 			ConfigureClient(testClient);
 			using CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromSeconds(8.0));
 			await testClient.ConnectAsync(config.Host, config.Port, cts.Token).ConfigureAwait(false);
-			return (true, $"TCP reachable on {config.Host}:{config.Port} ({config.ServerType}). Ready to broadcast.");
+			if (!verifyLogin)
+			{
+				return (true, $"{config.Host}:{config.Port} is reachable. Login not tested because the stream is live.");
+			}
+
+			NetworkStream stream = testClient.GetStream();
+			if (config.ServerType == StreamServerType.Icecast)
+			{
+				await ConnectIcecastAsync(config, stream).ConfigureAwait(false);
+				return (true, $"Icecast accepted the login for {config.FullPath}. Ready to broadcast.");
+			}
+
+			string password = config.ShoutcastStreamId > 0 ? $"{config.Password}#{config.ShoutcastStreamId}" : config.Password;
+			var login = await TryShoutcastLoginAsync(stream, password, config).ConfigureAwait(false);
+			if (!login.Accepted && config.ShoutcastStreamId > 0)
+			{
+				using TcpClient retry = new TcpClient();
+				ConfigureClient(retry);
+				await retry.ConnectAsync(config.Host, config.Port, cts.Token).ConfigureAwait(false);
+				login = await TryShoutcastLoginAsync(retry.GetStream(), config.Password, config).ConfigureAwait(false);
+			}
+			return login.Accepted
+				? (true, "SHOUTcast accepted the login. Ready to broadcast.")
+				: (false, "SHOUTcast rejected the login: " + FormatResponse(login.Response));
 		}
 		catch (OperationCanceledException)
 		{
@@ -175,7 +203,7 @@ public class StreamingService : IDisposable
 			if (config.ServerType == StreamServerType.Icecast)
 			{
 				string mount = Uri.EscapeDataString(config.FullPath);
-				string url = $"http://{config.Host}:{config.Port}/admin/metadata?mode=updinfo&mount={mount}&song={encodedSong}";
+				string url = $"http://{config.Host}:{config.Port}/admin/metadata?mode=updinfo&mount={mount}&charset=UTF-8&song={encodedSong}";
 				req = new HttpRequestMessage(HttpMethod.Get, url);
 				string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{config.Username}:{config.Password}"));
 				req.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth);
@@ -221,7 +249,8 @@ public class StreamingService : IDisposable
 			Stream networkStream = _networkStream;
 			StreamConfig config = _config;
 			Channel<byte[]> channel = _programOutputChannel;
-			_programOutputTask = Task.Run(() => PublishProgramOutputAsync(networkStream, config, channel, _programOutputCancellation.Token));
+			CancellationToken cancellationToken = _programOutputCancellation.Token;
+			_programOutputTask = Task.Run(() => PublishProgramOutputAsync(networkStream, config, channel, cancellationToken));
 		}
 	}
 
@@ -279,7 +308,7 @@ public class StreamingService : IDisposable
 	private async Task PublishProgramOutputAsync(Stream networkStream, StreamConfig config, Channel<byte[]> channel, CancellationToken cancellationToken)
 	{
 		WaveFormat pcmFormat = new WaveFormat(44100, 16, 2);
-		byte[] silenceBuffer = new byte[pcmFormat.AverageBytesPerSecond / 10];
+		byte[] silenceBuffer = new byte[pcmFormat.AverageBytesPerSecond * SilenceAfterMs / 1000];
 		try
 		{
 			using LameMP3FileWriter mp3Writer = new LameMP3FileWriter(
@@ -298,6 +327,11 @@ public class StreamingService : IDisposable
 		catch (Exception ex)
 		{
 			LogService.Error("Stream", "Encoder/publish loop terminated unexpectedly", ex);
+			lock (_connectionGate)
+			{
+				// A reconnect already replaced this connection; do not take the new one down.
+				if (!ReferenceEquals(_networkStream, networkStream)) return;
+			}
 			Disconnect();
 			RaiseStreamFailed(ex.Message);
 		}
@@ -310,7 +344,7 @@ public class StreamingService : IDisposable
 			return queuedBytes;
 		}
 		using CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		readTimeout.CancelAfter(TimeSpan.FromMilliseconds(100.0));
+		readTimeout.CancelAfter(TimeSpan.FromMilliseconds(SilenceAfterMs));
 		try
 		{
 			return await reader.ReadAsync(readTimeout.Token).ConfigureAwait(false);
@@ -438,7 +472,7 @@ public class StreamingService : IDisposable
 
 	private static async Task WriteAsciiAsync(Stream stream, string text)
 	{
-		byte[] bytes = Encoding.ASCII.GetBytes(text);
+		byte[] bytes = Encoding.UTF8.GetBytes(text);
 		await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
 		await stream.FlushAsync().ConfigureAwait(false);
 	}
@@ -491,17 +525,25 @@ public class StreamingService : IDisposable
 
 	public void Disconnect()
 	{
-		_programOutputCancellation?.Cancel();
-		_programOutputChannel?.Writer.TryComplete();
-		_networkStream?.Close();
-		_client?.Close();
-		_programOutputCancellation?.Dispose();
-		_programOutputCancellation = null;
-		_programOutputChannel = null;
-		_programOutputTask = null;
-		_networkStream = null;
-		_client = null;
-		_connected = false;
+		// Called from the UI and from the encoder thread; each connection must be torn down exactly once.
+		CancellationTokenSource? cancellation;
+		Channel<byte[]>? channel;
+		Stream? stream;
+		TcpClient? client;
+		lock (_connectionGate)
+		{
+			_connected = false;
+			(cancellation, _programOutputCancellation) = (_programOutputCancellation, null);
+			(channel, _programOutputChannel) = (_programOutputChannel, null);
+			(stream, _networkStream) = (_networkStream, null);
+			(client, _client) = (_client, null);
+			_programOutputTask = null;
+		}
+		cancellation?.Cancel();
+		channel?.Writer.TryComplete();
+		stream?.Close();
+		client?.Close();
+		cancellation?.Dispose();
 	}
 
 	public void Dispose() => Disconnect();

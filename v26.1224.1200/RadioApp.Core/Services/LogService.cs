@@ -15,10 +15,7 @@ public static class LogService
 		{
 			if (_logFolder == null)
 			{
-				_logFolder = Path.Combine(
-					Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-					"RadioApp",
-					"logs");
+				_logFolder = Path.Combine(AppPaths.DataFolder, "logs");
 				Directory.CreateDirectory(_logFolder);
 			}
 			return _logFolder;

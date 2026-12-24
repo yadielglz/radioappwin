@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.IO;
 using Microsoft.EntityFrameworkCore;
 using RadioApp.Models;
+using RadioApp.Services;
 
 namespace RadioApp.Data;
 
@@ -34,9 +35,7 @@ public class RadioLibraryContext : DbContext
 
 	public static string GetDefaultAppDataFolder()
 	{
-		string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RadioApp");
-		Directory.CreateDirectory(folder);
-		return folder;
+		return AppPaths.DataFolder;
 	}
 
 	public static string GetDefaultDatabasePath()
@@ -137,9 +136,7 @@ CREATE TABLE IF NOT EXISTS PersistedQueueItems (
 			? Path.Combine(backupDir, $"radioapp-{DateTime.Now:yyyyMMdd-HHmmss}.db")
 			: destinationPath;
 
-		// Flush WAL before copying
-		ExecuteNonQuery("PRAGMA wal_checkpoint(TRUNCATE);");
-		File.Copy(DatabasePath, target, overwrite: true);
+		DatabaseGuard.SnapshotTo(DatabasePath, target);
 		return target;
 	}
 
@@ -181,7 +178,7 @@ CREATE TABLE IF NOT EXISTS PersistedQueueItems (
 		{
 			MigrateLocalDatabase(databasePath);
 		}
-		optionsBuilder.UseSqlite("Data Source=" + databasePath + ";Cache=Shared");
+		optionsBuilder.UseSqlite("Data Source=" + databasePath);
 	}
 
 	private static void MigrateLocalDatabase(string databasePath)
