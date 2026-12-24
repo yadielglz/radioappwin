@@ -127,9 +127,11 @@ public sealed class AudioPlaybackService : IDisposable
 			}
 		}
 
-		_uiTimer = new DispatcherTimer
+		// Above rendering priority: on a PC without a GPU (Cloud PC, RDP) drawing can use up all
+		// lower-priority time, and the position shown would then stand still.
+		_uiTimer = new DispatcherTimer(DispatcherPriority.DataBind)
 		{
-			Interval = TimeSpan.FromMilliseconds(60.0)
+			Interval = TimeSpan.FromMilliseconds(100.0)
 		};
 		_uiTimer.Tick += (_, _) =>
 		{
@@ -138,7 +140,7 @@ public sealed class AudioPlaybackService : IDisposable
 		};
 		_uiTimer.Start();
 
-		_deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+		_deviceTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(15) };
 		_deviceTimer.Tick += (_, _) => TryRestoreConfiguredDevice();
 		_deviceTimer.Start();
 	}
@@ -231,9 +233,9 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
+			if (!MediaReachability.Shared.IsReachable(item.FilePath))
 			{
-				throw new FileNotFoundException("Audio file was not found.", item.FilePath);
+				throw new FileNotFoundException("Audio file is missing or cannot be read.", item.FilePath);
 			}
 
 			ManagedTrackStream stream = CreateManagedTrackStream(item);
@@ -271,7 +273,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
+			if (!MediaReachability.Shared.IsReachable(item.FilePath))
 			{
 				return false;
 			}
@@ -359,7 +361,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(pad.FilePath) || !File.Exists(pad.FilePath)) return false;
+			if (!MediaReachability.Shared.IsReachable(pad.FilePath)) return false;
 			EnsureMasterOutputInitialized();
 			WaveStream reader = AudioFileProbeCore.CreateReader(pad.FilePath);
 			ISampleProvider stereo = AudioFileProbeCore.NormalizeToStereo44100(reader);
@@ -387,7 +389,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+			if (!MediaReachability.Shared.IsReachable(filePath)) return false;
 			EnsureMasterOutputInitialized();
 			WaveStream reader = AudioFileProbeCore.CreateReader(filePath);
 			ISampleProvider stereo = AudioFileProbeCore.NormalizeToStereo44100(reader);
@@ -488,7 +490,7 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 		try
 		{
-			if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+			if (!MediaReachability.Shared.IsReachable(filePath)) return false;
 			_pflReader = AudioFileProbeCore.CreateReader(filePath);
 			if (startAt.HasValue && startAt.Value > TimeSpan.Zero && startAt.Value < _pflReader.TotalTime)
 			{

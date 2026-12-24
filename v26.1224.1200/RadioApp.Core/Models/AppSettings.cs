@@ -15,6 +15,7 @@ public class AppSettings
 
 	// Cloud PC / Unattended RDP Continuity
 	public bool CloudUnattendedModeEnabled { get; set; } = true;
+	public bool RestartAfterCrash { get; set; } = true;
 	public bool AutoFallbackToHeadlessClock { get; set; } = true;
 	public bool KeepSystemAwakeWhileRunning { get; set; } = true;
 	public bool ElevateProcessPriority { get; set; } = true;

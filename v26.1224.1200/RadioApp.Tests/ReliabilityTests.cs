@@ -379,6 +379,55 @@ public sealed class ReliabilityTests : IDisposable
 		Assert.Equal(7, buf[0]);
 	}
 
+	// ---- unattended running ----
+
+	[Fact]
+	public void MediaReachability_GivesUpOnADeadDrive_AndDoesNotAskAgainStraightAway()
+	{
+		int probes = 0;
+		var hang = new ManualResetEventSlim();
+		var media = new MediaReachability(_ => { Interlocked.Increment(ref probes); hang.Wait(5000); return true; },
+			TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(400));
+		Assert.False(media.IsReachable("/music/a.mp3"));
+		Assert.False(media.IsReachable("/music/b.mp3"));
+		Assert.Equal(1, probes);
+		hang.Set();
+		Thread.Sleep(450);
+		Assert.True(media.IsReachable("/music/b.mp3"));
+	}
+
+	[Fact]
+	public void MediaReachability_ChecksRealFiles()
+	{
+		string f = Path.Combine(_dir, "x.mp3");
+		Assert.False(new MediaReachability().IsReachable(f));
+		File.WriteAllText(f, "data");
+		Assert.True(new MediaReachability().IsReachable(f));
+		Assert.False(new MediaReachability().IsReachable(""));
+	}
+
+	[Fact]
+	public void RestartPolicy_IsQuickAtFirst_ThenBacksOff_ThenForgets()
+	{
+		var p = new RestartPolicy();
+		DateTime t = DateTime.UtcNow;
+		for (int i = 0; i < 3; i++) Assert.Equal(2, p.NextDelay(t).TotalSeconds);
+		for (int i = 0; i < 3; i++) Assert.Equal(30, p.NextDelay(t).TotalSeconds);
+		Assert.Equal(300, p.NextDelay(t).TotalSeconds);
+		Assert.Equal(2, p.NextDelay(t.AddHours(1)).TotalSeconds);
+	}
+
+	[Fact]
+	public void StationSession_RoundTrips_AndSurvivesGarbage()
+	{
+		string f = Path.Combine(_dir, "session.json");
+		Assert.Equal(new StationSession(false, false), StationSession.Load(f));
+		new StationSession(true, true).Save(f);
+		Assert.Equal(new StationSession(true, true), StationSession.Load(f));
+		File.WriteAllText(f, "{oops");
+		Assert.Equal(new StationSession(false, false), StationSession.Load(f));
+	}
+
 	// ---- streaming, against a local fake server ----
 
 	private static async Task<string> FakeServer(TcpListener listener, string reply, Func<TcpClient, Task>? then = null)

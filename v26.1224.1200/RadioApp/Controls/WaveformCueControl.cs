@@ -21,7 +21,7 @@ public sealed class WaveformCueControl : FrameworkElement
 
 	public static readonly DependencyProperty ProgressPercentProperty =
 		DependencyProperty.Register(nameof(ProgressPercent), typeof(double), typeof(WaveformCueControl),
-			new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+			new FrameworkPropertyMetadata(0.0, (d, e) => ((WaveformCueControl)d).OnProgressChanged((double)e.NewValue)));
 
 	public static readonly DependencyProperty DurationSecondsProperty =
 		DependencyProperty.Register(nameof(DurationSeconds), typeof(double), typeof(WaveformCueControl),
@@ -96,6 +96,15 @@ public sealed class WaveformCueControl : FrameworkElement
 	private static readonly Pen CenterLinePen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0x64, 0x74, 0x8B)), 1.0));
 
 	private bool _dragging;
+	private double _drawnProgress;
+
+	/// <summary>Redraws only when the playhead moves by at least a pixel.</summary>
+	private void OnProgressChanged(double percent)
+	{
+		if (Math.Abs(percent - _drawnProgress) / 100.0 * ActualWidth < 1.0) return;
+		_drawnProgress = percent;
+		InvalidateVisual();
+	}
 
 	public WaveformCueControl()
 	{
@@ -174,15 +183,17 @@ public sealed class WaveformCueControl : FrameworkElement
 		double barW = Math.Max(1.4, barStep * 0.68);
 		double maxHalfH = (h - 14) * 0.5;
 
-		for (int i = 0; i < count; i++)
+		if (_bars == null || _barsW != w || _barsH != h || !ReferenceEquals(_barsPeaks, peaks))
 		{
-			double x = padX + i * barStep;
-			double norm = peaks is { Length: > 0 }
-				? peaks[i] / 255.0
-				: 0.22 + 0.14 * Math.Sin(i * 0.35) * Math.Cos(i * 0.11);
-			double halfBar = Math.Max(2.0, norm * maxHalfH);
-			Brush b = (x + barW * 0.5) <= playX ? PlayedBarBrush : UnplayedBarBrush;
-			dc.DrawRectangle(b, null, new Rect(x, midY - halfBar, barW, halfBar * 2.0));
+			_bars = BuildBars(peaks, count, padX, barStep, barW, midY, maxHalfH);
+			(_barsW, _barsH, _barsPeaks) = (w, h, peaks);
+		}
+		dc.DrawGeometry(UnplayedBarBrush, null, _bars);
+		if (playX > 0)
+		{
+			dc.PushClip(new RectangleGeometry(new Rect(0, 0, playX, h)));
+			dc.DrawGeometry(PlayedBarBrush, null, _bars);
+			dc.Pop();
 		}
 
 		// Cue Markers
@@ -198,6 +209,28 @@ public sealed class WaveformCueControl : FrameworkElement
 		{
 			dc.DrawLine(PlayheadPen, new Point(playX, 2), new Point(playX, h - 2));
 		}
+	}
+
+	// The bars change only with the track or the size; the playhead moves many times a second.
+	private Geometry? _bars;
+	private double _barsW, _barsH;
+	private byte[]? _barsPeaks;
+
+	private static Geometry BuildBars(byte[]? peaks, int count, double padX, double barStep, double barW, double midY, double maxHalfH)
+	{
+		var geometry = new StreamGeometry();
+		using (StreamGeometryContext g = geometry.Open())
+		for (int i = 0; i < count; i++)
+		{
+			double x = padX + i * barStep;
+			double norm = peaks is { Length: > 0 }
+				? peaks[i] / 255.0
+				: 0.22 + 0.14 * Math.Sin(i * 0.35) * Math.Cos(i * 0.11);
+			double halfBar = Math.Max(2.0, norm * maxHalfH);
+			g.BeginFigure(new Point(x, midY - halfBar), isFilled: true, isClosed: true);
+			g.PolyLineTo(new[] { new Point(x + barW, midY - halfBar), new Point(x + barW, midY + halfBar), new Point(x, midY + halfBar) }, false, false);
+		}
+		return Freeze(geometry);
 	}
 
 	private static void DrawMarker(DrawingContext dc, double? sec, double duration, double w, double h, Pen pen)

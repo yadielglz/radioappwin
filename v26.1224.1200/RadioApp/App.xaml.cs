@@ -17,10 +17,13 @@ public partial class App : Application
 		AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
 		DispatcherUnhandledException += App_DispatcherUnhandledException;
 
+		if (StationGuard.RunIfGuard(e.Args)) Environment.Exit(0);
+
 		// Two copies would play over each other and fight for the library and the stream login.
 		if (!AppPaths.IsOverridden)
 		{
 			_singleInstance = new Mutex(initiallyOwned: true, @"Local\RadioAppStudio.SingleInstance", out bool first);
+			if (!first && StationGuard.IsResuming) Environment.Exit(0); // somebody already started it again
 			if (!first)
 			{
 				MessageBox.Show(
@@ -48,7 +51,7 @@ public partial class App : Application
 		}
 
 		// The window never opened: staying alive would leave an invisible process behind.
-		if (!AppPaths.IsOverridden)
+		if (!AppPaths.IsOverridden && !StationGuard.IsResuming)
 		{
 			MessageBox.Show(
 				$"RadioApp Studio could not start:\n{e.Exception.Message}\n\nDetails were logged to:\n{LogService.CurrentLogFile}",

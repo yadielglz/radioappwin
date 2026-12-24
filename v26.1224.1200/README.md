@@ -9,6 +9,9 @@ This release continues the C# line from v26.1125.1210. Its goal is that the stat
 **Staying on air**
 - A damaged file ends that song only. Before, a decoder error could stop all output for good.
 - Songs that will not open are skipped, instead of playback stopping at the first one.
+- If the app crashes or freezes, a small guard process restarts it, and it resumes playing and streaming. File > Exit ends both. (Settings: "Restart RadioApp and resume playing".)
+- The watchdog no longer skips good songs when the screen is slow to draw, as it can be on a Cloud PC or over RDP. It used to read the song position from the screen.
+- A network drive that stops answering delays a song change by about 3 seconds at most, instead of freezing the app.
 - The dead-air watchdog also recovers a deck that has died, a frozen sound card, and an empty library at boot. It leaves a deliberate Stop or Pause alone.
 - The emergency fallback playset now really starts when it is needed.
 - After a sound card failure the app returns to the card by itself. Repeated failures are retried less often.
@@ -40,8 +43,9 @@ This release continues the C# line from v26.1125.1210. Its goal is that the stat
 dotnet test v26.1224.1200\RadioApp.Tests\RadioApp.Tests.csproj -c Release
 v26.1224.1200\Installer\build-installer.cmd
 
-# Runs the published app for about two minutes in a separate data folder
-v26.1224.1200\tools\smoke-test.ps1 -Exe v26.1224.1200\publish\RadioApp.exe
+# Runs the published app as an unattended station in a throwaway data folder, breaks things around it,
+# and measures the received stream for silence. The last number is the soak time in minutes.
+dotnet run --project v26.1224.1200\tools\StationTest -c Release -- v26.1224.1200\publish\RadioApp.exe station-test 60
 ```
 
 Set `RADIOAPP_DATA_DIR` to run the app against a different data folder.

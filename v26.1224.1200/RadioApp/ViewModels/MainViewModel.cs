@@ -570,6 +570,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 	public double SilenceWatchdogThresholdDb { get => _settings.SilenceWatchdogThresholdDb; set { double c = Math.Clamp(value, -72.0, -24.0); _settings.SilenceWatchdogThresholdDb = c; OnPropertyChanged(); ApplyLiveAudioSettings(); SaveSettingsSafe(); } }
 	public int? EmergencyFallbackPlaysetId { get => _settings.EmergencyFallbackPlaysetId; set { _settings.EmergencyFallbackPlaysetId = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 
+	public bool RestartAfterCrash { get => _settings.RestartAfterCrash; set { _settings.RestartAfterCrash = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public bool PlayLogEnabled { get => _settings.PlayLogEnabled; set { _settings.PlayLogEnabled = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public bool NowPlayingFileExportEnabled { get => _settings.NowPlayingFileExportEnabled; set { _settings.NowPlayingFileExportEnabled = value; OnPropertyChanged(); SaveSettingsSafe(); } }
 	public string NowPlayingFilePath { get => _settings.NowPlayingFilePath; set { _settings.NowPlayingFilePath = value ?? string.Empty; OnPropertyChanged(); SaveSettingsSafe(); } }
@@ -657,7 +658,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		{
 			LogService.Error("Database", "Startup health check could not finish", ex);
 		}
-		_settingsSaveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+		_settingsSaveTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(600) };
 		_settingsSaveTimer.Tick += (_, _) => SaveSettingsNow();
 
 		_dbFactory = new RadioDbContextFactory();
@@ -857,7 +858,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
 		// 1-second RDP-Safe Studio Clock, Stream Health, Watchdog, Station ID Enforcement & Top-of-Hour Timer
 		_clockTimer = new System.Timers.Timer(1000.0) { AutoReset = true };
-		_clockTimer.Elapsed += (_, _) => Application.Current?.Dispatcher.BeginInvoke(() => OnClockTick(null, EventArgs.Empty));
+		_clockTimer.Elapsed += (_, _) => Application.Current?.Dispatcher.BeginInvoke(ClockTickOnce);
 		_clockTimer.Start();
 
 		// 15-second RDP-Safe Automation & Rotation Maintenance Timer
@@ -886,7 +887,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		_startupInitialized = true;
 
 		// Get on air first; scanning a large or slow music folder can take minutes.
-		if (AutoStartPlaybackOnStartup && !ProgramPlayer.IsPlaying)
+		StationSession previous = StationGuard.IsResuming ? StationSession.Load() : new StationSession(false, false);
+		StationGuard.StartFor(RestartAfterCrash);
+		if (StationGuard.IsResuming)
+		{
+			LogService.Warn("App", $"Restarted after a crash or hang; resuming playback={previous.Playing} stream={previous.Streaming}.");
+			ActivityStatus = "Restarted automatically after a problem. See the log.";
+		}
+
+		if ((AutoStartPlaybackOnStartup || previous.Playing) && !ProgramPlayer.IsPlaying)
 		{
 			EnsureAutoDjQueue();
 			if (Queue.Count > 0)
@@ -900,7 +909,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			// If the music drive is not there yet at boot, the watchdog keeps trying until it is.
 			_audioService.WantsPlayback = true;
 		}
-		if (AutoConnectStreamOnStartup)
+		if (AutoConnectStreamOnStartup || previous.Streaming)
 		{
 			_streamConnectionDesired = true;
 			await ConnectStreamAsync(scheduleRetryOnFailure: StreamConfig.AutoReconnectEnabled);
@@ -1074,7 +1083,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 			string.Equals(nextPlayable.FilePath, _preloadedProgramItem.FilePath, StringComparison.OrdinalIgnoreCase) &&
 			_audioService.TriggerSmoothSkipToPreloaded())
 		{
-			ActivityStatus = $"Crossfading to '{_preloadedProgramItem.Title}'...";
+			// The skip above already moved the preloaded slot on to the following song (or cleared it).
+			ActivityStatus = $"Crossfading to '{nextPlayable.Title}'...";
 			return;
 		}
 
@@ -1259,6 +1269,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		// This arrives from the audio thread, so the deck may already have moved on to something else.
 		if (!string.Equals(_audioService.CurrentFilePath, filePath, StringComparison.OrdinalIgnoreCase)) return;
 
+		// Automation below plans from the time left in the song on air, so it must see the new song, not the old one.
+		SyncDeckFromEngine();
+
 		LibraryItem? item = null;
 		if (string.Equals(_preloadedProgramItem?.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
 		{
@@ -1310,8 +1323,54 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		UpdateTransitionPreviewText();
 	}
 
+	private long _lastTickTimestamp;
+	private double _longestTickGapSeconds;
+	private int _healthTicks;
+	private StationSession _session = new StationSession(false, false);
+
+	/// <summary>
+	/// Runs one tick for however many seconds the UI thread was busy. Working off a backlog would show
+	/// the watchdog many "seconds" in which nothing moved.
+	/// </summary>
+	private void ClockTickOnce()
+	{
+		long now = Stopwatch.GetTimestamp();
+		if (_lastTickTimestamp != 0)
+		{
+			double gap = Stopwatch.GetElapsedTime(_lastTickTimestamp, now).TotalSeconds;
+			_longestTickGapSeconds = Math.Max(_longestTickGapSeconds, gap);
+			if (gap < 0.5) return;
+		}
+		_lastTickTimestamp = now;
+		StationGuard.Beat();
+		OnClockTick(null, EventArgs.Empty);
+
+		var session = new StationSession(_audioService.WantsPlayback, _streamConnectionDesired);
+		if (session != _session)
+		{
+			_session = session;
+			session.Save();
+		}
+		LogHealth();
+	}
+
+	/// <summary>A line every five minutes, so a problem overnight can be traced the next day.</summary>
+	private void LogHealth()
+	{
+		if (++_healthTicks < 300) return;
+		_healthTicks = 0;
+		using Process me = Process.GetCurrentProcess();
+		LogService.Info("Health",
+			$"playing={_audioService.State} stream={_streamingService.IsConnected} queue={Queue.Count} library={Library.Items.Count} " +
+			$"memory={me.PrivateMemorySize64 / 1048576}MB handles={me.HandleCount} threads={me.Threads.Count} longestPause={_longestTickGapSeconds:0.0}s");
+		_longestTickGapSeconds = 0;
+	}
+
+	private void SyncDeckFromEngine() => OnPlaybackUpdated(_audioService.State, _audioService.Position, _audioService.Duration);
+
 	private void OnClockTick(object? sender, EventArgs e)
 	{
+		SyncDeckFromEngine();
 		DateTime now = DateTime.Now;
 		WallClockText = now.ToString("HH:mm:ss");
 		DateTime nextHour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0).AddHours(1);
@@ -1336,8 +1395,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 		DeadAirAction action = _deadAirMonitor.Tick(new DeadAirSample(
 			SilenceWatchdogEnabled,
 			_audioService.WantsPlayback,
-			ProgramPlayer.IsPlaying,
-			ProgramPlayer.Position,
+			_audioService.State == DeckPlaybackState.Playing,
+			_audioService.Position,
 			_audioService.LatestTelemetry.ConsecutiveSilenceSeconds,
 			_audioService.FramesRendered,
 			SilenceWatchdogTimeoutSeconds));

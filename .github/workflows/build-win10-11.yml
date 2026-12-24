@@ -2,6 +2,10 @@ name: Build RadioApp Studio 26.1224.1200 (Windows 10/11 x64)
 
 on:
   workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: 'How long the unattended test runs after the failure scenarios'
+        default: '5'
   push:
     branches:
       - main
@@ -52,17 +56,21 @@ jobs:
             throw 'RadioApp.exe was not produced.'
           }
 
-      - name: Smoke test the published app (playout, streaming, damaged files)
+      - name: Unattended station test (real app, simulated failures, soak)
         shell: pwsh
-        timeout-minutes: 8
-        run: ./v26.1224.1200/tools/smoke-test.ps1 -Exe (Resolve-Path v26.1224.1200/publish/RadioApp.exe) -OutDir smoke
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes || '5' }}
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { 'Resolution unchanged' }
+          dotnet run --project v26.1224.1200/tools/StationTest -c Release -- `
+            (Resolve-Path v26.1224.1200/publish/RadioApp.exe) station-test $env:SOAK_MINUTES
 
-      - name: Upload smoke test evidence
+      - name: Upload station test evidence (logs, screenshots, recorded stream)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-test
-          path: smoke
+          name: station-test
+          path: station-test
           if-no-files-found: warn
 
       - name: Build Windows 10/11 MSI

@@ -798,6 +798,7 @@
                 <TextBox Width="58" Text="{Binding SilenceWatchdogThresholdDb, Mode=TwoWay}" Margin="0 0 14 0" />
               </WrapPanel>
 
+              <CheckBox Content="Restart RadioApp and resume playing if it crashes or freezes (applies from the next start)" IsChecked="{Binding RestartAfterCrash, Mode=TwoWay}" Margin="0 0 0 8" />
               <WrapPanel Margin="0 0 0 10">
                 <CheckBox Content="Keep a daily play log (CSV) of songs, carts, sweepers and IDs" IsChecked="{Binding PlayLogEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0 0 12 0" />
                 <Button Content="Open Play Logs" Command="{Binding OpenPlayLogsCommand}" />

@@ -670,7 +670,7 @@ public sealed class LibraryViewModel : ViewModelBase, IDisposable
 			return;
 		}
 
-		List<string> folders = WatchedFolders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+		List<string> folders = WatchedFolders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 		if (folders.Count == 0)
 		{
 			if (reportStatus) ImportStatus = "No watched folders configured.";
