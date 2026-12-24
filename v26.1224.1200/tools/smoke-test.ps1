@@ -54,7 +54,7 @@ function WaitFor($what, $seconds, [scriptblock]$test, $proc) {
   throw "Timed out waiting for: $what"
 }
 
-$proc = $null
+$proc = $null; $passed = $false
 try {
   1..8 | ForEach-Object { [Smoke]::Tone("$music/Artist $_ - Song $_.wav", 200 + 60 * $_, 9) }
   @{ OutputDeviceNumber = -2; AutoStartPlaybackOnStartup = $true; AutoConnectStreamOnStartup = $true; AutoDjEnabled = $true
@@ -92,8 +92,10 @@ try {
   if ($log -match '\[?Fatal') { throw "Unhandled errors in the log:`n$(($log -match 'Fatal') -join "`n")" }
   if (-not (Test-Path "$data/backups/auto-*.db")) { throw 'No library backup was made.' }
   Write-Host "SMOKE TEST PASSED: $((Plays).Count) plays, $([Smoke]::AudioBytes) bytes streamed, $([Smoke]::Sources) stream connections."
+  $passed = $true
 }
 finally {
   if ($proc -and -not $proc.HasExited) { Shot $proc 'at-failure'; $proc.Kill() }
+  if (-not $passed) { Write-Host '--- app log'; Get-Content "$data/logs/*.log" | Select-Object -Last 150 | Write-Host }
   Copy-Item "$data/logs", "$data/playlogs", "$data/settings.json" $OutDir -Recurse -Force -ErrorAction SilentlyContinue
 }
