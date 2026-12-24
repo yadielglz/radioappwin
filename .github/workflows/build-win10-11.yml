@@ -124,9 +124,11 @@ jobs:
 
       - name: Remote Desktop test (real RDP sign-in, disconnects and reconnects)
         shell: pwsh
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes || '5' }}
         run: |
           dotnet run --project v26.1224.1200/tools/StationTest -c Release -- rdp `
-            (Resolve-Path v26.1224.1200/publish/RadioApp.exe) rdp-test 5
+            (Resolve-Path v26.1224.1200/publish/RadioApp.exe) rdp-test $env:SOAK_MINUTES
 
       - name: Upload evidence
         if: always()
