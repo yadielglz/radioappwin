@@ -19,6 +19,9 @@ public partial class App : Application
 
 		if (StationGuard.RunIfGuard(e.Args)) Environment.Exit(0);
 
+		// Graphics drivers come and go as Remote Desktop connects and disconnects; drawing without them avoids that.
+		System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
 		// Two copies would play over each other and fight for the library and the stream login.
 		if (!AppPaths.IsOverridden)
 		{

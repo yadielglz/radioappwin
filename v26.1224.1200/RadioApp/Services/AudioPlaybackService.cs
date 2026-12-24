@@ -18,7 +18,7 @@ namespace RadioApp.Services;
 /// - BroadcastMixerBus (Program + 8-Channel Cartwall Overlay + Live Mic Talk-Over Ducking)
 /// - MasterDspProcessor (Broadcast Gain + 5ms Lookahead True-Peak Limiter + Live LUFS/Peak Telemetry + Broadcast PCM Tap)
 /// - LocalMonitorVolumeProvider (Decoupled Studio Monitor Volume/Mute)
-/// - Automatic RDP-Disconnect Failover to HeadlessBroadcastClockPlayer (24/7 Cloud PC broadcast continuity!)
+/// - In unattended mode the program runs on HeadlessBroadcastClockPlayer and sound devices only get a copy
 /// - Independent PFL / Audition Preview Player on selectable cue output device
 /// </summary>
 public sealed class AudioPlaybackService : IDisposable
@@ -28,6 +28,7 @@ public sealed class AudioPlaybackService : IDisposable
 	private readonly MasterDspProcessor _masterDsp;
 	private readonly LocalMonitorVolumeProvider _monitorStage;
 	private readonly SwitchableOutputFeed _outputFeed;
+	private readonly LocalMonitorOutput _localMonitor;
 	private readonly DispatcherTimer _uiTimer;
 	private readonly object _outputGate = new object();
 
@@ -84,10 +85,18 @@ public sealed class AudioPlaybackService : IDisposable
 	public long FramesRendered => _masterDsp.TotalFramesRendered;
 	public AudioTelemetrySnapshot LatestTelemetry => _masterDsp.LatestTelemetry;
 
+	/// <summary>
+	/// In unattended mode the program always runs on the software clock and a sound device only gets a
+	/// copy, so Remote Desktop connecting, disconnecting or changing devices never touches the broadcast.
+	/// </summary>
+	private bool BroadcastIsIndependent => _cloudUnattendedMode;
+
 	public string ActiveClockStatusText => _isUsingHeadlessClock
 		? (_failedOver
 			? (_sessionDisconnected ? "CLOUD CLOCK (RDP Failover Active)" : "CLOUD CLOCK (Sound device lost, retrying)")
-			: "CLOUD CLOCK (Headless 24/7)")
+			: BroadcastIsIndependent && _outputDeviceNumber != AppVersionInfo.HeadlessCloudClockDeviceNumber
+				? $"CLOUD CLOCK (24/7, {_localMonitor.Status})"
+				: "CLOUD CLOCK (Headless 24/7)")
 		: (_usingSubstituteDevice ? $"WINDOWS DEFAULT ('{_outputDeviceName}' not connected)" : "HARDWARE AUDIO");
 
 	public event Action<DeckPlaybackState, TimeSpan, TimeSpan>? PlaybackUpdated;
@@ -110,7 +119,10 @@ public sealed class AudioPlaybackService : IDisposable
 		_mixerBus = new BroadcastMixerBus(_autoMix) { ContinuousOutput = true, ProgramActive = false };
 		_masterDsp = new MasterDspProcessor(_mixerBus, pcm => ProgramOutputAvailable?.Invoke(pcm));
 		_monitorStage = new LocalMonitorVolumeProvider(_masterDsp);
-		_outputFeed = new SwitchableOutputFeed(new SampleToWaveProvider16(_monitorStage));
+		var tee = new MonitorTee(new SampleToWaveProvider16(_monitorStage));
+		_outputFeed = new SwitchableOutputFeed(tee);
+		_localMonitor = new LocalMonitorOutput(tee);
+		_localMonitor.StatusChanged += ReportOutputStatus;
 
 		_autoMix.PreloadedTrackStarted += OnAutoMixPreloadedTrackStarted;
 		_autoMix.TrackQueueExhausted += OnAutoMixQueueExhausted;
@@ -194,6 +206,7 @@ public sealed class AudioPlaybackService : IDisposable
 		_pflDeviceNumber = settings.PflOutputDeviceNumber;
 		_pflDeviceName = settings.PflOutputDeviceName;
 		_autoFallbackToHeadless = settings.AutoFallbackToHeadlessClock;
+		bool modeChanged = _cloudUnattendedMode != settings.CloudUnattendedModeEnabled;
 		_cloudUnattendedMode = settings.CloudUnattendedModeEnabled;
 
 		_autoMix.UpdateSettings(TransitionSettings.FromAppSettings(settings), playsetModeOverride);
@@ -215,8 +228,11 @@ public sealed class AudioPlaybackService : IDisposable
 		{
 			_outputDeviceNumber = settings.OutputDeviceNumber;
 			_outputDeviceName = settings.OutputDeviceName;
-			if (_masterOutput != null) SwapOutput(failoverReason: null);
+			if (_masterOutput != null && !BroadcastIsIndependent) modeChanged = true;
 		}
+		bool monitor = BroadcastIsIndependent && _outputDeviceNumber != AppVersionInfo.HeadlessCloudClockDeviceNumber;
+		_localMonitor.Configure(monitor, _outputDeviceNumber, _outputDeviceName);
+		if (modeChanged && _masterOutput != null) SwapOutput(failoverReason: null);
 	}
 
 	public void SetMonitorState(double volume, bool muted) => _monitorStage.SetMonitorState(volume, muted);
@@ -558,20 +574,7 @@ public sealed class AudioPlaybackService : IDisposable
 		else return;
 
 		LogService.Info("CloudPC", $"Windows session event: {e.Reason}");
-		if (!_cloudUnattendedMode) return;
-
-		if (_sessionDisconnected)
-		{
-			// Switch before Windows tears down the Remote Desktop audio device.
-			if (_autoFallbackToHeadless && !_isUsingHeadlessClock && _masterOutput != null)
-			{
-				SwapOutput(failoverReason: "RDP session disconnected");
-			}
-		}
-		else
-		{
-			Task.Delay(1500).ContinueWith(_ => TryRestoreConfiguredDevice(), TaskScheduler.Default);
-		}
+		_localMonitor.SetSuspended(_sessionDisconnected);
 	}
 
 	/// <summary>
@@ -674,7 +677,7 @@ public sealed class AudioPlaybackService : IDisposable
 	/// <param name="keepCurrentOnFailure">When the device cannot be opened, leave the running output alone.</param>
 	private bool SwapOutputLocked(string? failoverReason, bool keepCurrentOnFailure)
 	{
-		bool headlessChosen = _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber;
+		bool headlessChosen = BroadcastIsIndependent || _outputDeviceNumber == AppVersionInfo.HeadlessCloudClockDeviceNumber;
 		IWaveProvider tap = _outputFeed.CreateTap();
 		IWavePlayer? replacement = null;
 		bool substitute = false;
@@ -725,11 +728,12 @@ public sealed class AudioPlaybackService : IDisposable
 		}
 		RetireOutput(old);
 
-		string statusText = ActiveClockStatusText;
-		bool isHeadless = _isUsingHeadlessClock;
-		DispatchUi(() => OutputEngineStatusChanged?.Invoke(statusText, isHeadless));
+		ReportOutputStatus();
 		return true;
 	}
+
+	private void ReportOutputStatus() =>
+		DispatchUi(() => OutputEngineStatusChanged?.Invoke(ActiveClockStatusText, _isUsingHeadlessClock));
 
 	/// <summary>Closes a replaced output in the background, because closing a dead driver can block.</summary>
 	private void RetireOutput(IWavePlayer? old)
@@ -815,6 +819,7 @@ public sealed class AudioPlaybackService : IDisposable
 	{
 		_disposed = true;
 		_uiTimer.Stop();
+		_localMonitor.Dispose();
 		_deviceTimer.Stop();
 		if (OperatingSystem.IsWindows())
 		{

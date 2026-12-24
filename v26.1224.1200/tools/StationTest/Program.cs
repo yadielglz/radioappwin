@@ -24,14 +24,15 @@ namespace StationTest;
 public static class Program
 {
 	private const int Port = 18473;
-	private static string _data = "", _music = "", _drive = "", _out = "";
-	private static readonly List<string> Failures = new List<string>();
+	internal static string _data = "", _music = "", _drive = "", _out = "";
+	internal static readonly List<string> Failures = new List<string>();
 	private static readonly Stopwatch Clock = Stopwatch.StartNew();
-	private static readonly FakeIcecast Server = new FakeIcecast(Port);
+	internal static readonly FakeIcecast Server = new FakeIcecast(Port);
 
 	[STAThread]
 	public static int Main(string[] args)
 	{
+		if (args[0] == "rdp") return RdpTest.Run(args[1..]);
 		string exe = Path.GetFullPath(args[0]);
 		_out = Directory.CreateDirectory(args[1]).FullName;
 		double soakMinutes = args.Length > 2 ? double.Parse(args[2]) : 5;
@@ -229,7 +230,7 @@ public static class Program
 
 	// ---- set-up ----
 
-	private static void Prepare(string extras)
+	internal static void Prepare(string extras)
 	{
 		string[] names = { "Canción de Año Nuevo", "Señal", "Über Alles Gut", "Plain Song" };
 		for (int i = 1; i <= 24; i++)
@@ -295,12 +296,12 @@ public static class Program
 
 	// ---- what the outside world can see ----
 
-	private sealed record Play(DateTime At, string Category, string How, string File);
+	internal sealed record Play(DateTime At, string Category, string How, string File);
 
 	private static bool IsSong(Play p) => p.File.StartsWith(_music, StringComparison.OrdinalIgnoreCase);
-	private static int Songs() => Plays().Count(IsSong);
+	internal static int Songs() => Plays().Count(IsSong);
 
-	private static List<Play> Plays()
+	internal static List<Play> Plays()
 	{
 		string dir = Path.Combine(_data, "playlogs");
 		if (!Directory.Exists(dir)) return new List<Play>();
@@ -316,7 +317,7 @@ public static class Program
 		return list;
 	}
 
-	private static IEnumerable<string> LogLines() =>
+	internal static IEnumerable<string> LogLines() =>
 		Directory.GetFiles(Path.Combine(_data, "logs"), "*.log").OrderBy(f => f).SelectMany(ReadShared);
 
 	private static string[] ReadShared(string file)
@@ -331,7 +332,7 @@ public static class Program
 		return db.LibraryItems.Count();
 	}
 
-	private static void CheckRotation(string when, List<Play> plays)
+	internal static void CheckRotation(string when, List<Play> plays)
 	{
 		List<Play> deck = plays.Where(p => p.How == "Deck").ToList();
 		int repeats = deck.Zip(deck.Skip(1)).Count(p => p.First.File == p.Second.File);
@@ -343,7 +344,7 @@ public static class Program
 		Expect($"no song or sweeper back to back {when} ({deck.Count} plays, {repeats} repeats, {doubled} double sweepers)", deck.Count > 0 && repeats == 0 && doubled == 0);
 	}
 
-	private static AuditResult AuditStream(string name, double maxSilence)
+	internal static AuditResult AuditStream(string name, double maxSilence)
 	{
 		Server.StopRecording();
 		AuditResult r = StreamAudit.Measure(Path.Combine(_out, name));
@@ -415,7 +416,7 @@ public static class Program
 		bmp.Save(Path.Combine(_out, name + ".png"));
 	}
 
-	private static void CopyEvidence()
+	internal static void CopyEvidence()
 	{
 		foreach (string sub in new[] { "logs", "playlogs" })
 		{
@@ -432,16 +433,16 @@ public static class Program
 
 	// ---- reporting ----
 
-	private static void Section(string name) => Say($"=== {name}");
-	private static void Say(string s) => Console.WriteLine($"{Clock.Elapsed:hh\\:mm\\:ss} {s}");
+	internal static void Section(string name) => Say($"=== {name}");
+	internal static void Say(string s) => Console.WriteLine($"{Clock.Elapsed:hh\\:mm\\:ss} {s}");
 
-	private static void Expect(string what, bool ok)
+	internal static void Expect(string what, bool ok)
 	{
 		Say($"  {(ok ? "ok  " : "FAIL")} {what}");
 		if (!ok) Failures.Add(what);
 	}
 
-	private static void Check(string what, int seconds, Func<bool> test)
+	internal static void Check(string what, int seconds, Func<bool> test)
 	{
 		var sw = Stopwatch.StartNew();
 		bool ok = false;
@@ -453,7 +454,7 @@ public static class Program
 		Expect($"{what} ({sw.Elapsed.TotalSeconds:0} s)", ok);
 	}
 
-	private static void ConnectDrive()
+	internal static void ConnectDrive()
 	{
 		using Process p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{_music}\" \"{_drive}\"") { UseShellExecute = false })!;
 		p.WaitForExit();

@@ -379,6 +379,40 @@ public sealed class ReliabilityTests : IDisposable
 		Assert.Equal(7, buf[0]);
 	}
 
+	// ---- listening copy ----
+
+	private static readonly WaveFormat Pcm = new WaveFormat(44100, 16, 2);
+
+	[Fact]
+	public void MonitorBuffer_PassesAudioThrough_ThenSilenceWhenDry()
+	{
+		var m = new MonitorBuffer(Pcm, targetMs: 100);
+		byte[] audio = Enumerable.Range(0, 20000).Select(i => (byte)(i % 251 + 1)).ToArray();
+		var got = new byte[20000];
+		Assert.Equal(1000, m.Read(got, 0, 1000));
+		Assert.All(got.Take(1000), b => Assert.Equal(0, b));
+		m.Write(audio, 0, audio.Length);
+		Assert.Equal(got.Length, m.Read(got, 0, got.Length));
+		Assert.Equal(audio, got);
+		Assert.Equal(1000, m.Read(got, 0, 1000));
+		Assert.All(got.Take(1000), b => Assert.Equal(0, b));
+	}
+
+	[Fact]
+	public void MonitorBuffer_WithAStuckDevice_NeverBlocksOrGrows_AndKeepsFrames()
+	{
+		var m = new MonitorBuffer(Pcm, targetMs: 100);
+		var block = new byte[3528];
+		for (int i = 0; i < 1000; i++)
+		{
+			for (int f = 0; f < block.Length; f += 4) { block[f] = 1; block[f + 1] = 2; block[f + 2] = 3; block[f + 3] = 4; }
+			m.Write(block, 0, block.Length);
+		}
+		var got = new byte[4000];
+		m.Read(got, 0, got.Length);
+		for (int f = 0; f < got.Length; f += 4) Assert.Equal(new byte[] { 1, 2, 3, 4 }, got[f..(f + 4)]);
+	}
+
 	// ---- unattended running ----
 
 	private static List<LibraryItem> Songs(int count) => Enumerable.Range(1, count)

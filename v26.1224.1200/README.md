@@ -9,6 +9,7 @@ This release continues the C# line from v26.1125.1210. Its goal is that the stat
 **Staying on air**
 - A damaged file ends that song only. Before, a decoder error could stop all output for good.
 - Songs that will not open are skipped, instead of playback stopping at the first one.
+- In unattended mode (on by default) the broadcast runs on RadioApp's own clock, and a sound device only plays a copy. Connecting or disconnecting Remote Desktop does not touch the stream.
 - Auto-DJ no longer fills the queue with one song back to back when a rotation has fewer songs than the queue holds.
 - Damaged or missing files are left out of the rotation for a while instead of being picked again and again.
 - If the music drive disappears, the emergency fallback playset starts at once. Set one under Settings with songs on a local disk; without it, a missing drive means silence.
@@ -52,3 +53,10 @@ dotnet run --project v26.1224.1200\tools\StationTest -c Release -- v26.1224.1200
 ```
 
 Set `RADIOAPP_DATA_DIR` to run the app against a different data folder.
+
+## Running on a remote computer over Remote Desktop
+
+- **Disconnect, never sign out.** Close the Remote Desktop window with the X. Signing out ends every program, including RadioApp.
+- Under Settings, turn on *start playout on startup*, *connect stream on startup* and *launch when Windows signs in*.
+- After a restart (Windows Update, power cut) nothing runs until someone signs in. Set the PC to sign in automatically, or sign in over Remote Desktop yourself.
+- If the PC belongs to a company or a hosting provider, ask whether disconnected sessions are ended after a time limit. The policy is *Set time limit for disconnected sessions*.

@@ -998,15 +998,15 @@
                   <StackPanel>
                     <TextBlock Text="ACTIVE AUDIO CLOCK ENGINE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" />
                     <TextBlock Text="{Binding ActiveAudioClockText}" FontSize="13" FontWeight="Bold" Foreground="{StaticResource PrimaryGlowBrush}" Margin="0 3 0 0" TextWrapping="Wrap" />
-                    <TextBlock Text="When an RDP session disconnects and Windows removes Remote Audio, RadioApp seamlessly hot-swaps to its internal 44.1 kHz Headless Broadcast Clock so AutoMix, DSP, Scheduler, and Icecast/SHOUTcast streaming never drop a beat."
+                    <TextBlock Text="In unattended mode the broadcast runs on RadioApp's own clock. The sound device (including Remote Desktop audio) only plays a copy for you to listen to, so connecting or disconnecting does not touch the stream."
                                FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap" Margin="0 4 0 0" />
                   </StackPanel>
                 </DockPanel>
               </Border>
 
-              <CheckBox Content="Enable Cloud PC Unattended Mode (master switch for RDP-safe failover &amp; keep-awake)"
+              <CheckBox Content="Unattended mode: broadcast independently of any sound device, and keep the PC awake"
                         IsChecked="{Binding CloudUnattendedModeEnabled, Mode=TwoWay}" Margin="0 0 0 10" />
-              <CheckBox Content="Automatically hot-swap to Headless Broadcast Clock on RDP disconnect or soundcard loss"
+              <CheckBox Content="With unattended mode off: switch to RadioApp's own clock if the sound card fails"
                         IsChecked="{Binding AutoFallbackToHeadlessClock, Mode=TwoWay}" Margin="0 0 0 10" />
               <CheckBox Content="Prevent Windows Cloud PC from sleeping or suspending broadcast threads (SetThreadExecutionState)"
                         IsChecked="{Binding KeepSystemAwakeWhileRunning, Mode=TwoWay}" Margin="0 0 0 10" />

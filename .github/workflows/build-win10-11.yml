@@ -107,8 +107,47 @@ jobs:
             RadioApp-26.1224.1200-Win64-Portable.zip
           if-no-files-found: error
 
+  remote-desktop:
+    name: Remote Desktop test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish the app
+        run: dotnet publish v26.1224.1200/RadioApp/RadioApp.csproj -c Release -r win-x64 --self-contained true -o v26.1224.1200/publish
+
+      - name: Remote Desktop test (real RDP sign-in, disconnects and reconnects)
+        shell: pwsh
+        run: |
+          dotnet run --project v26.1224.1200/tools/StationTest -c Release -- rdp `
+            (Resolve-Path v26.1224.1200/publish/RadioApp.exe) rdp-test 5
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rdp-test
+          path: rdp-test
+          if-no-files-found: warn
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v26.1224.1200')
+    needs: [build-win10-11, remote-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the tested packages
+        uses: actions/download-artifact@v4
+        with:
+          name: RadioApp-26.1224.1200-Win64
+
       - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v26.1224.1200')
         uses: softprops/action-gh-release@v2
         with:
           name: RadioApp Studio 26.1224.1200 (Windows 10/11 x64)
